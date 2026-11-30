@@ -20,29 +20,22 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
     @ViewBuilder let month: () -> MonthPage
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Each page's own height. The pager is as tall as the page showing, so a long month page
-    /// (a row per day in the tank) leaves no dead space under the short daily one.
-    @State private var heights: [HeroPage: CGFloat] = [:]
 
     var body: some View {
         VStack(spacing: 4) {
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 0) {
+                PagerLayout(current: page == .today ? 0 : 1) {
                     today()
                         .containerRelativeFrame(.horizontal)
-                        .measuredHeight(for: .today)
                         .id(HeroPage.today)
                         .accessibilityHidden(page != .today)
                     month()
                         .containerRelativeFrame(.horizontal)
-                        .measuredHeight(for: .month)
                         .id(HeroPage.month)
                         .accessibilityHidden(page != .month)
                 }
                 .scrollTargetLayout()
             }
-            .frame(height: heights[page])
-            .onPreferenceChange(HeroPageHeightKey.self) { heights = $0 }
             .scrollTargetBehavior(.paging)
             .scrollIndicators(.hidden)
             .scrollPosition(id: Binding<HeroPage?>(get: { page }, set: { if let new = $0 { page = new } }))
@@ -73,18 +66,24 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
     }
 }
 
-private struct HeroPageHeightKey: PreferenceKey {
-    static let defaultValue: [HeroPage: CGFloat] = [:]
-    static func reduce(value: inout [HeroPage: CGFloat], nextValue: () -> [HeroPage: CGFloat]) {
-        value.merge(nextValue()) { $1 }
-    }
-}
+/// Lays the pages side by side from the top, as tall as the page showing. A long month page (a row
+/// per day in the tank) then leaves no dead space under the short daily one, and the daily page is
+/// never pushed around by the month page's height.
+private struct PagerLayout: Layout {
+    var current: Int
 
-private extension View {
-    func measuredHeight(for page: HeroPage) -> some View {
-        // Ideal height, so a page is never squeezed by the frame this measurement sets.
-        fixedSize(horizontal: false, vertical: true).background(GeometryReader { proxy in
-            Color.clear.preference(key: HeroPageHeightKey.self, value: [page: proxy.size.height])
-        })
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        guard sizes.indices.contains(current) else { return .zero }
+        return CGSize(width: sizes.reduce(0) { $0 + $1.width }, height: sizes[current].height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            subview.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width
+        }
     }
 }
