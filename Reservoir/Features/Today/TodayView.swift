@@ -54,6 +54,9 @@ struct TodayView: View {
     @State private var isShowingCreateGoal = false
     @State private var isShowingCreateBudget = false
     @State private var dismissError: String?
+    /// Which page of the budget hero is showing (reservoir-kjk). Held here, above the layout switch,
+    /// so it survives a fold, an unfold or a rotation; never persisted, so Today opens on the daily page.
+    @State private var heroPage: HeroPage = .today
 
     private let calendar: Calendar = .current
     private let logger = Logger(subsystem: "com.reservoir.app", category: "TodayView")
@@ -259,6 +262,7 @@ struct TodayView: View {
                     state: budgetModel.state,
                     summary: budgetModel.summary,
                     insights: insights,
+                    page: $heroPage,
                     onChooseAccounts: { tabSelection.selected = .goals }
                 )
             }

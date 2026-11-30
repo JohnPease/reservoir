@@ -10,13 +10,28 @@ struct BudgetHeroCardView: View {
     let state: BudgetCalculator.CardState
     let summary: TodayScreenCalculator.Summary?
     var insights: BudgetSummaryCalculator.BudgetInsights?
+    /// Today's pager page (reservoir-kjk). `nil`, or no insights, shows the daily droplet alone.
+    var page: Binding<HeroPage>?
     var onChooseAccounts: () -> Void = {}
 
     var body: some View {
         if state == .active, let summary {
             VStack(spacing: 24) {
-                DropletHeroView(summary: summary, title: Self.title)
-                TwoStatRow(summary: summary, identifier: HeroIdentifiers.budget.stats)
+                if let page, let insights {
+                    HeroPager(page: page) {
+                        DropletHeroView(summary: summary, title: Self.title)
+                    } month: {
+                        MonthDropletHeroView(month: insights.month)
+                    }
+                    if page.wrappedValue == .today {
+                        TwoStatRow(summary: summary, identifier: HeroIdentifiers.budget.stats)
+                    } else {
+                        MonthStatRow(month: insights.month)
+                    }
+                } else {
+                    DropletHeroView(summary: summary, title: Self.title)
+                    TwoStatRow(summary: summary, identifier: HeroIdentifiers.budget.stats)
+                }
                 if let insights {
                     BudgetProgressSentenceView(sentence: insights.sentence)
                 }
