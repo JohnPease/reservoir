@@ -7,13 +7,14 @@ enum HeroPage: Hashable, CaseIterable {
 
     var title: String { self == .today ? "Today" : "This month" }
 
-    var dotIdentifier: String { self == .today ? "today.heroPager.today" : "today.heroPager.month" }
+    var index: Int { self == .today ? 0 : 1 }
 }
 
-/// A two-page horizontal pager with tappable page dots under it, shared by the droplet hero and the
+/// A two-page horizontal pager with the system page control under it, shared by the droplet hero and the
 /// sliced tank. The page lives in the caller (`TodayView`) so it survives a fold, an unfold or a
 /// rotation; it is never persisted, so Today opens on the daily page every launch. Only the visible
-/// page is exposed to VoiceOver; the dots switch pages for anyone who cannot swipe.
+/// page is exposed to VoiceOver; the page control (a real `UIPageControl`, so its spacing, tap behaviour and VoiceOver adjustment
+/// are the system's) switches pages for anyone who cannot swipe.
 struct HeroPager<TodayPage: View, MonthPage: View>: View {
     @Binding var page: HeroPage
     @ViewBuilder let today: () -> TodayPage
@@ -46,22 +47,39 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
     }
 
     private var dots: some View {
-        HStack(spacing: 0) {
-            ForEach(HeroPage.allCases, id: \.self) { candidate in
-                Button {
-                    withAnimation(reduceMotion ? nil : .default) { page = candidate }
-                } label: {
-                    Circle()
-                        .fill(page == candidate ? Color("ReservoirTextPrimary") : Color("ReservoirTextSecondary").opacity(0.4))
-                        .frame(width: 8, height: 8)
-                        .frame(width: 32, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(candidate.title)
-                .accessibilityAddTraits(page == candidate ? .isSelected : [])
-                .accessibilityIdentifier(candidate.dotIdentifier)
-            }
+        PageDots(page: Binding(get: { page }, set: { new in withAnimation(reduceMotion ? nil : .default) { page = new } }))
+            .fixedSize()
+            .accessibilityIdentifier("today.heroPager.dots")
+    }
+}
+
+/// The system page control for `HeroPage`.
+private struct PageDots: UIViewRepresentable {
+    @Binding var page: HeroPage
+
+    func makeUIView(context: Context) -> UIPageControl {
+        let control = UIPageControl()
+        control.numberOfPages = HeroPage.allCases.count
+        control.pageIndicatorTintColor = UIColor(named: "ReservoirTextSecondary")?.withAlphaComponent(0.4)
+        control.currentPageIndicatorTintColor = UIColor(named: "ReservoirTextPrimary")
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        control.accessibilityLabel = "Page"
+        return control
+    }
+
+    func updateUIView(_ control: UIPageControl, context: Context) {
+        context.coordinator.page = $page
+        control.currentPage = page.index
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
+
+    final class Coordinator: NSObject {
+        var page: Binding<HeroPage>
+        init(page: Binding<HeroPage>) { self.page = page }
+
+        @objc func changed(_ control: UIPageControl) {
+            page.wrappedValue = HeroPage.allCases[control.currentPage]
         }
     }
 }

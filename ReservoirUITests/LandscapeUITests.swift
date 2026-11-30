@@ -73,7 +73,9 @@ final class LandscapeUITests: XCTestCase {
         let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
         XCTAssertTrue(app.descendants(matching: .any)["today.tank"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["today.monthTank"].exists, "opens on the daily tank")
-        app.buttons["today.heroPager.month"].tap()
+        // Landscape is short, so the page dots can sit below the fold of the pane; they are covered in
+        // portrait (testPageDotsSwitchPages), so this test pages by swiping the tank.
+        app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch.swipeLeft()
         XCTAssertTrue(app.descendants(matching: .any)["today.monthTank"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["today.monthTank.remaining"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["today.monthTank.days"].exists)

@@ -59,19 +59,26 @@ final class BudgetUITests: XCTestCase {
         XCTAssertTrue(daily.waitForExistence(timeout: 5))
     }
 
+    /// The system page control pages by tapping either side of the current dot.
+    private func tapPageDot(_ app: XCUIApplication, page: Int) {
+        let dots = app.pageIndicators["today.heroPager.dots"]
+        XCTAssertTrue(dots.waitForExistence(timeout: 5))
+        dots.coordinate(withNormalizedOffset: CGVector(dx: page == 2 ? 0.9 : 0.1, dy: 0.5)).tap()
+    }
+
     func testPageDotsSwitchPages() {
         let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
         XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
-        app.buttons["today.heroPager.month"].tap()
+        tapPageDot(app, page: 2)
         XCTAssertTrue(app.staticTexts["today.monthHero.amount"].waitForExistence(timeout: 5))
-        app.buttons["today.heroPager.today"].tap()
+        tapPageDot(app, page: 1)
         XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
     }
 
     func testRelaunchOpensOnTheDailyPage() {
         let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
         XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
-        app.buttons["today.heroPager.month"].tap()
+        tapPageDot(app, page: 2)
         XCTAssertTrue(app.staticTexts["today.monthHero.amount"].waitForExistence(timeout: 5))
         app.terminate()
         app.launch()

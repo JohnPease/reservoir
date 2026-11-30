@@ -1200,7 +1200,7 @@ with one rule. Screens read it through a `GeometryReader`:
   carry no time of day). In every other layout the budget hero is **the number in the drop**
   (`DropletHeroView`): the amount left printed inside a large droplet with the water rising behind it. Both
   are for the budget only; the savings-goal hero is unchanged.
-- **Month droplet** (reservoir-kjk): swipe the budget hero sideways (or tap the two dots under it, "Today" and
+- **Month droplet** (reservoir-kjk): swipe the budget hero sideways (or tap beside the system page dots under it, "Today" and
   "This month") to see the whole month as a droplet, in every Today layout. Today opens on the daily page every
   launch; the page is held in `TodayView` so it survives a fold, an unfold or a rotation. The month page (`MonthDropletHeroView`, or
   `MonthTankView` in the landscape layout) shows what is left of this month's budget, a dashed "pace" line where the
@@ -1211,7 +1211,7 @@ with one rule. Screens read it through a `GeometryReader`:
   budget plus the carry minus spend, and `paceLevel` is that start minus the budgeted-to-date, so the gap between
   the water and the pace line is exactly the sentence's "under/over pace" amount. In the landscape tank each band is
   one day's spend (the daily tank's list of purchases becomes a list of days). Identifiers: `today.heroPager`,
-  `today.heroPager.today|month`, `today.monthHero`, `today.monthHero.amount`, `today.monthHero.stats`,
+  `today.heroPager.dots`, `today.monthHero`, `today.monthHero.amount`, `today.monthHero.stats`,
   `today.monthTank`, `today.monthTank.remaining`, `today.monthTank.days`.
 - **Moving water** (`WaterMotion`, `WaterMotionModel`): both droplets tilt their water surface with the phone using
   Core Motion gravity (nothing moves until about 10 degrees of lean, then 1.6x) plus the push of the hand, through a damped spring so it sloshes and settles. The
