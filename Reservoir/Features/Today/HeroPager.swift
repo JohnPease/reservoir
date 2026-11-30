@@ -54,7 +54,7 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
                     Circle()
                         .fill(page == candidate ? Color("ReservoirTextPrimary") : Color("ReservoirTextSecondary").opacity(0.4))
                         .frame(width: 8, height: 8)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 32, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
