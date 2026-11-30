@@ -18,6 +18,8 @@ import SwiftData
 /// - `spent` = counted spend (`BudgetCalculator.countsTowardBudget`) in that window.
 /// - `budgetedToDate` = sum of `BaseSchedule.base(on:)` over those days.
 /// - `paceDelta` = `budgetedToDate - spent` (positive = under pace).
+/// - The month droplet (`MonthDropletCalculator`) reads the same figures plus the carry, so its
+///   water line sits exactly `paceDelta` from its pace line.
 enum BudgetSummaryCalculator {
 
     /// The projection stays hidden until this many days of the window have fully
@@ -101,6 +103,8 @@ enum BudgetSummaryCalculator {
         /// `nil` unless the caller passed `includeRecovery: true` (Today and the widget do;
         /// Plans doesn't).
         var recovery: BudgetRecoveryCalculator.Result?
+        /// The Today month droplet's figures (reservoir-kjk).
+        var month: MonthDropletCalculator.Month
     }
 
     // MARK: - Entry point
@@ -234,7 +238,17 @@ enum BudgetSummaryCalculator {
             projection: projection,
             breakdown: breakdown,
             monthResult: MonthResult(budgeted: budgetedToDate, spent: spent, delta: paceDelta, endingCarry: endingCarry),
-            recovery: recovery
+            recovery: recovery,
+            month: MonthDropletCalculator.month(
+                windowBudget: windowBudget,
+                budgetedToDate: budgetedToDate,
+                spent: spent,
+                carryIn: carryIn,
+                trackingSince: trackingSince,
+                monthName: BudgetRecoveryCalculator.monthName(today, calendar: calendar),
+                spentByDay: BudgetCalculator.countedSpendByDay(counted: counted, calendar: calendar),
+                calendar: calendar
+            )
         )
     }
 

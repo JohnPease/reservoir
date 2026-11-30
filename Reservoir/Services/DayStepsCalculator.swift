@@ -4,7 +4,7 @@ import Foundation
 /// as a step down in the order it was entered. Pure; the caller passes the purchases that
 /// count toward the limit, so the final level matches the hero's "remaining".
 enum DayStepsCalculator {
-    struct Purchase: Equatable {
+    struct Purchase: Codable, Equatable {
         var merchant: String
         var amount: Decimal
         /// Entry order within the day. Plaid dates carry no time of day, so this is when
