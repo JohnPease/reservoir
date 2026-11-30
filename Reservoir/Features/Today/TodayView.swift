@@ -198,7 +198,12 @@ struct TodayView: View {
                     HStack(alignment: .top, spacing: 0) {
                         ScrollView {
                             VStack(spacing: 24) {
-                                leadContent(budgetModel: budgetModel, insights: insights, tank: tankView(budgetModel: budgetModel))
+                                leadContent(
+                                    budgetModel: budgetModel,
+                                    insights: insights,
+                                    tank: tankView(budgetModel: budgetModel),
+                                    monthTank: insights.map { MonthTankView(month: $0.month) }
+                                )
                                 addButton
                             }
                             .padding()
@@ -246,17 +251,22 @@ struct TodayView: View {
     }
 
     /// The lead content: the hero (or its tank, when `tank` is given), completion banners and the
-    /// savings or no-goal states.
+    /// savings or no-goal states. `monthTank` is the tank's month page (reservoir-kjk).
     @ViewBuilder
     private func leadContent(
         budgetModel: BudgetCalculator.CardModel?,
         insights: BudgetSummaryCalculator.BudgetInsights?,
-        tank: TodayTankView?
+        tank: TodayTankView?,
+        monthTank: MonthTankView? = nil
     ) -> some View {
         VStack(spacing: 24) {
 
             if let tank {
-                tank
+                if let monthTank {
+                    HeroPager(page: $heroPage) { tank } month: { monthTank }
+                } else {
+                    tank
+                }
             } else if let budgetModel {
                 BudgetHeroCardView(
                     state: budgetModel.state,
