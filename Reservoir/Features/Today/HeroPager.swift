@@ -41,6 +41,7 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
             .scrollPosition(id: Binding<HeroPage?>(get: { page }, set: { if let new = $0 { page = new } }))
             dots
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.heroPager")
     }
 

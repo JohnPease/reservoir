@@ -49,13 +49,13 @@ final class BudgetUITests: XCTestCase {
         XCTAssertTrue(daily.waitForExistence(timeout: 5), "opens on the daily page")
         XCTAssertFalse(monthly.exists, "the month page is hidden until swiped to")
 
-        app.descendants(matching: .any)["today.heroPager"].swipeLeft()
+        app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch.swipeLeft()
         XCTAssertTrue(monthly.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["today.monthHero.stats"].exists)
         XCTAssertTrue(app.staticTexts["Spent this month"].exists)
         XCTAssertTrue(app.staticTexts["Left this month"].exists)
 
-        app.descendants(matching: .any)["today.heroPager"].swipeRight()
+        app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch.swipeRight()
         XCTAssertTrue(daily.waitForExistence(timeout: 5))
     }
 
