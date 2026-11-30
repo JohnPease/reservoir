@@ -77,7 +77,7 @@ enum MonthDropletCalculator {
     /// "of $3,000", then " · $200 carried in" or " · $150 behind from last month" when the carry
     /// rounds to at least a dollar; "since Nov 12" after the budget for a mid-month start.
     static func subtext(_ month: Month, calendar: Calendar) -> String {
-        var text = "of \(CurrencyFormatting.usd(month.windowBudget))"
+        var text = "of \(BudgetSummaryCalculator.whole(month.windowBudget))"
         if let since = month.trackingSince {
             text += " since \(BudgetSummaryCalculator.monthDay(since, calendar: calendar))"
         }
