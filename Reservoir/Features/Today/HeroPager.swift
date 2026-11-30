@@ -20,22 +20,29 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
     @ViewBuilder let month: () -> MonthPage
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Each page's own height. The pager is as tall as the page showing, so a long month page
+    /// (a row per day in the tank) leaves no dead space under the short daily one.
+    @State private var heights: [HeroPage: CGFloat] = [:]
 
     var body: some View {
         VStack(spacing: 4) {
             ScrollView(.horizontal) {
-                HStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     today()
                         .containerRelativeFrame(.horizontal)
+                        .measuredHeight(for: .today)
                         .id(HeroPage.today)
                         .accessibilityHidden(page != .today)
                     month()
                         .containerRelativeFrame(.horizontal)
+                        .measuredHeight(for: .month)
                         .id(HeroPage.month)
                         .accessibilityHidden(page != .month)
                 }
                 .scrollTargetLayout()
             }
+            .frame(height: heights[page])
+            .onPreferenceChange(HeroPageHeightKey.self) { heights = $0 }
             .scrollTargetBehavior(.paging)
             .scrollIndicators(.hidden)
             .scrollPosition(id: Binding<HeroPage?>(get: { page }, set: { if let new = $0 { page = new } }))
@@ -63,5 +70,20 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
                 .accessibilityIdentifier(candidate.dotIdentifier)
             }
         }
+    }
+}
+
+private struct HeroPageHeightKey: PreferenceKey {
+    static let defaultValue: [HeroPage: CGFloat] = [:]
+    static func reduce(value: inout [HeroPage: CGFloat], nextValue: () -> [HeroPage: CGFloat]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+private extension View {
+    func measuredHeight(for page: HeroPage) -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: HeroPageHeightKey.self, value: [page: proxy.size.height])
+        })
     }
 }
