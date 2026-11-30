@@ -82,7 +82,8 @@ private struct HeroPageHeightKey: PreferenceKey {
 
 private extension View {
     func measuredHeight(for page: HeroPage) -> some View {
-        background(GeometryReader { proxy in
+        // Ideal height, so a page is never squeezed by the frame this measurement sets.
+        fixedSize(horizontal: false, vertical: true).background(GeometryReader { proxy in
             Color.clear.preference(key: HeroPageHeightKey.self, value: [page: proxy.size.height])
         })
     }
