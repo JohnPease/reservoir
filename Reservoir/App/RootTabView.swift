@@ -33,23 +33,16 @@ struct RootTabView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
 
-    /// The app's one shared `TransactionImportService` instance (adq.6.4) — constructed
-    /// lazily in `.task` once `modelContext` (an `@Environment` value) is available, same
-    /// convention `SettingsView`'s predecessor (`PlaidDebugLinkView`) used for its own
-    /// now-removed copy. Consolidating onto a single instance here (rather than one per
-    /// tab/debug view) means exactly one
-    /// `mergeQueue`/`isImporting` for the whole app, injected down to every tab that needs
-    /// it via `.environment(_:)` below, instead of three independent import paths racing
-    /// against the same persisted store.
-    @State private var importService: TransactionImportService?
+    /// The app-lifetime services (import, widget publisher, budget warnings, background
+    /// refresh), built once by `ReservoirApp` so a background run shares them with the tabs.
+    /// The one `TransactionImportService` means exactly one `mergeQueue`/`isImporting` for
+    /// the whole app (adq.6.4), injected down to every tab that needs it via
+    /// `.environment(_:)` below. Nil when the store is degraded; see `AppServices`.
+    let services: AppServices
 
-    /// Keeps the home screen widget's App Group snapshot current (reservoir-apd). Owned
-    /// here, above the tabs, so it works whichever tab is showing; a no-op under tests.
-    @State private var widgetPublisher: WidgetSnapshotPublishing = WidgetSnapshotPublisher.makeDefault()
-
-    /// Budget warning notifications (reservoir-nka.3): the monitor that evaluates after
-    /// changes, and the settings model the Settings tab binds to. Foreground only.
-    @State private var budgetWarnings = BudgetWarningServices.makeDefault()
+    private var importService: TransactionImportService? { services.importService }
+    private var widgetPublisher: WidgetSnapshotPublishing { services.widgetPublisher }
+    private var budgetWarnings: BudgetWarningServices { services.budgetWarnings }
     @Environment(DeepLinkRouter.self) private var deepLinkRouter
 
     var body: some View {
@@ -111,13 +104,6 @@ struct RootTabView: View {
             onKeepBoth: { _ in importService?.resolveMergeDecision(.keepBoth) }
         )
         .task {
-            if importService == nil {
-                importService = TransactionImportService(
-                    modelContext: modelContext,
-                    urlSession: UITestScenario.plaidURLSession,
-                    postLinkBackoff: UITestScenario.postLinkBackoff ?? TransactionImportService.defaultPostLinkBackoff
-                )
-            }
             // Set once per launch (idempotent to set repeatedly, but only needs to run
             // once) — UIKit's tab-bar appearance proxy is the only way to color the
             // *unselected* tab items; SwiftUI's `.tint(_:)` above only reaches the
@@ -133,6 +119,9 @@ struct RootTabView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             Task { await importService?.handleScenePhaseTransition(to: newPhase) }
+            // Ask iOS for the next background refresh (reservoir-kqy) as the app leaves the
+            // foreground; each background run also reschedules itself.
+            if newPhase == .background { services.backgroundRefreshScheduler.scheduleNext() }
             if newPhase == .active {
                 requestDerivedStateRefresh()
                 // Permission may have been changed in iOS Settings while away.

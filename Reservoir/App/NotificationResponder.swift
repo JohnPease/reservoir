@@ -32,8 +32,8 @@ final class DeepLinkRouter {
     }
 }
 
-/// `UNUserNotificationCenter`'s delegate: shows warnings while the app is open (foreground-only
-/// warnings would otherwise be silent) and routes a tap to Today. Uses the completion-handler
+/// `UNUserNotificationCenter`'s delegate: shows warnings while the app is open (a warning posted
+/// then would otherwise be silent) and routes a tap to Today. Uses the completion-handler
 /// delegate methods, which are nonisolated, so no actor-isolation conflicts with the
 /// Objective-C protocol; the hop to the main actor is explicit.
 final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate, Sendable {

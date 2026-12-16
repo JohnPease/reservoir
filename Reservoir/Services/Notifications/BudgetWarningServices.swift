@@ -1,6 +1,6 @@
 import Foundation
 
-/// The budget warning pieces `RootTabView` owns for the app's lifetime: the monitor that
+/// The budget warning pieces `AppServices` owns for the app's lifetime: the monitor that
 /// triggers evaluations and the settings model Settings binds to.
 @MainActor
 struct BudgetWarningServices {
