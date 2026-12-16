@@ -1557,6 +1557,13 @@ push, server or `BGProcessingTask`.
   xcodebuild -project Reservoir.xcodeproj -scheme Reservoir \
     -destination 'platform=iOS Simulator,name=<device>,OS=<version>' test
   ```
+- Release build check: `UITestScenario` and the other UI-test support code are `#if DEBUG`, with a small
+  `#else` stand-in of production defaults, so call sites need no guards. Before any release-style build, confirm
+  Release still compiles (the app and the embedded widget):
+  ```
+  xcodebuild build -project Reservoir.xcodeproj -scheme Reservoir -configuration Release \
+    -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+  ```
 - UI tests: `ReservoirUITests/` (XCUITest) — run in the same `test` invocation.
   `PostLinkImportUITests` covers the post-link import states using
   `UITEST_PLAID_IMPORT_SCENARIO=notReadyThenReady|neverReady` (scripted

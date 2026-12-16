@@ -912,4 +912,16 @@ enum UITestScenario: String {
         try? context.save()
     }
 }
+#else
+/// Release stand-in for the DEBUG-only UI-test scenarios above: every value is the
+/// production default, so call sites need no `#if DEBUG` and no test-only behaviour exists
+/// in a Release build.
+enum UITestScenario {
+    static var current: UITestScenario? { nil }
+    static var isRefreshHookEnabled: Bool { false }
+    static var isPostLinkHookEnabled: Bool { false }
+    static var postLinkBackoff: [Duration]? { nil }
+    static var plaidURLSession: URLSession { .shared }
+    static var backgroundRefreshStatusOverride: UIBackgroundRefreshStatus? { nil }
+}
 #endif
