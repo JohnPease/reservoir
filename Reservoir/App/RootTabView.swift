@@ -164,7 +164,10 @@ struct RootTabView: View {
 
     /// Records the currently broken bank connections as handled, silently: the user sees the
     /// Settings badge, so a later background run must not announce a break they already know of.
+    /// Only while active: a background run in a suspended (not terminated) app also changes
+    /// `needsAttention`, and recording it here first would swallow that run's notification.
     private func recordConnectionAlerts() {
+        guard scenePhase == .active else { return }
         Task { await services.connectionAlerts.evaluate(deliver: false) }
     }
 
