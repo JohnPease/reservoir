@@ -16,6 +16,7 @@ struct ReservoirApp: App {
         UITestScenario.resetPlaidEnvironmentIfRequested()
         UITestScenario.resetPlaidLinkedItemsIfRequested()
         UITestScenario.resetBudgetWarningsIfRequested()
+        UITestScenario.resetConnectionAlertsIfRequested()
         UITestScenario.seedPlaidLinkedItemIfRequested()
         UITestScenario.seedLinkedAccountIfRequested()
         UITestScenario.seedPlaidTokenIfRequested()

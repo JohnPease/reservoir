@@ -497,6 +497,13 @@ enum UITestScenario: String {
         BudgetWarningNotificationStore.resetAll()
     }
 
+    /// Removes the connection alert record before launch, when `UITEST_RESET_CONNECTION_ALERTS=1`
+    /// is set (same rationale as `resetBudgetWarningsIfRequested`).
+    static func resetConnectionAlertsIfRequested() {
+        guard ProcessInfo.processInfo.environment["UITEST_RESET_CONNECTION_ALERTS"] == "1" else { return }
+        ConnectionAlertRecordStore.resetAll()
+    }
+
     /// Seeds one `LinkedAccount` ("uitest-account", "Checking ••0000" at "UITest Bank")
     /// into the real `UserDefaults`-backed `LinkedAccountStore` when
     /// `UITEST_SEED_LINKED_ACCOUNT=1`, clearing any previous value first (the store, unlike

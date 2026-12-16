@@ -88,16 +88,7 @@ final class BudgetWarningNotifier: BudgetWarningEvaluating {
         calendar: Calendar = .autoupdatingCurrent
     ) -> Services {
         let store = BudgetWarningNotificationStore()
-        let authorizer: NotificationAuthorizing
-        let scheduler: NotificationScheduling
-        if TestProcessGate.isTestProcess(environment: environment) {
-            authorizer = StubNotificationAuthorizer(environment: environment)
-            scheduler = NoOpNotificationScheduler()
-        } else {
-            let client = UserNotificationCenterClient()
-            authorizer = client
-            scheduler = client
-        }
+        let (authorizer, scheduler) = NotificationCenterServices.makeDefault(environment: environment)
         let notifier = BudgetWarningNotifier(store: store, authorizer: authorizer, scheduler: scheduler, calendar: calendar)
         return Services(notifier: notifier, authorizer: authorizer, store: store)
     }

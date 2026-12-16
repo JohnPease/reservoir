@@ -124,6 +124,7 @@ struct RootTabView: View {
             if newPhase == .background { services.backgroundRefreshScheduler.scheduleNext() }
             if newPhase == .active {
                 requestDerivedStateRefresh()
+                recordConnectionAlerts()
                 // Permission may have been changed in iOS Settings while away.
                 Task { await budgetWarnings.settings.refreshAuthorization() }
             }
@@ -134,6 +135,9 @@ struct RootTabView: View {
         // budget or account-selection edits, import completion).
         .onChange(of: importService?.isAccountBackfillComplete) { requestDerivedStateRefresh() }
         .onChange(of: importService?.isSyncActive) { requestDerivedStateRefresh() }
+        // A break found, or fixed by a relink or unlink (reservoir-kqy): the Settings badge
+        // already shows it, so the record is updated without a notification.
+        .onChange(of: importService?.needsAttention) { recordConnectionAlerts() }
         .onChange(of: budgetWarnings.settings.isEnabled) { requestDerivedStateRefresh() }
         .onChange(of: todayClock.referenceDate) { requestDerivedStateRefresh() }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
@@ -158,9 +162,16 @@ struct RootTabView: View {
         )
     }
 
-    /// The widget and budget warning notifications both open Today.
+    /// Records the currently broken bank connections as handled, silently: the user sees the
+    /// Settings badge, so a later background run must not announce a break they already know of.
+    private func recordConnectionAlerts() {
+        Task { await services.connectionAlerts.evaluate(deliver: false) }
+    }
+
+    /// The widget and budget warning notifications open Today; a connection alert opens Settings.
     private func handleDeepLink(_ url: URL) {
         if WidgetDeepLink.isToday(url) { tabSelection.selected = .today }
+        if AppDeepLink.isSettings(url) { tabSelection.selected = .settings }
     }
 
     private func handlePendingDeepLink() {

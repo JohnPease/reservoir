@@ -22,7 +22,7 @@ final class UserNotificationCenterClient: NotificationAuthorizing, NotificationS
         return granted ?? false
     }
 
-    func deliver(_ content: BudgetWarningNotificationContent) {
+    func deliver(_ content: NotificationContent) {
         let payload = UNMutableNotificationContent()
         payload.title = content.title
         payload.body = content.body

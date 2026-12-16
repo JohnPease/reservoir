@@ -38,6 +38,12 @@ private final class FakeEvaluator: BudgetWarningImmediateEvaluating {
 }
 
 @MainActor
+private final class FakeConnectionAlerts: ConnectionAlertEvaluating {
+    private(set) var deliverFlags: [Bool] = []
+    func evaluate(deliver: Bool) async { deliverFlags.append(deliver) }
+}
+
+@MainActor
 private final class FakeScheduler: BackgroundRefreshScheduling {
     private(set) var scheduleCount = 0
     var onSchedule: (() -> Void)?
@@ -69,6 +75,7 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
     private let widget = FakeWidgetPublisher()
     private let evaluator = FakeEvaluator()
     private let scheduler = FakeScheduler()
+    private let connectionAlerts = FakeConnectionAlerts()
     private let log = InMemorySyncLog()
 
     override func setUpWithError() throws {
@@ -90,6 +97,7 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
             importer: hasImporter ? importer : nil,
             widgetPublisher: widget,
             evaluator: evaluator ?? self.evaluator,
+            connectionAlerts: connectionAlerts,
             scheduler: scheduler,
             modelContext: context,
             syncLog: log,
@@ -157,6 +165,40 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
         XCTAssertTrue(widget.refreshNowFlags.isEmpty)
         XCTAssertTrue(evaluator.flags.isEmpty)
         XCTAssertEqual(scheduler.scheduleCount, 1)
+    }
+
+    func testConnectionAlertsRunAfterAnUncleanImportAndAllowDelivery() async {
+        importer.advancesLastSync = false
+        await makeRunner().run()
+        XCTAssertEqual(connectionAlerts.deliverFlags, [true])
+    }
+
+    func testConnectionAlertsRunEvenWhenBackfillIsIncomplete() async {
+        importer.isAccountBackfillComplete = false
+        await makeRunner().run()
+        XCTAssertEqual(connectionAlerts.deliverFlags, [true])
+    }
+
+    func testConnectionAlertsAreSkippedWhenCancelled() async {
+        let runner = makeRunner()
+        let task = Task { @MainActor in await runner.run() }
+        importer.onRun = { task.cancel() }
+        await task.value
+        XCTAssertTrue(connectionAlerts.deliverFlags.isEmpty)
+    }
+
+    func testConnectionAlertsAreSkippedWhenNothingWasImported() async {
+        await makeRunner(isAppActive: true).run()
+        await makeRunner(isStoreDegraded: true).run()
+        XCTAssertTrue(connectionAlerts.deliverFlags.isEmpty)
+    }
+
+    func testConnectionAlertsRunWithBudgetWarningsOff() async {
+        let notifier = RecordingNotifier()
+        notifier.isEnabled = false
+        await makeRunner(evaluator: BudgetWarningMonitor(notifier: notifier)).run()
+        XCTAssertEqual(notifier.evaluations, 0)
+        XCTAssertEqual(connectionAlerts.deliverFlags, [true])
     }
 
     func testBackfillIncompleteSkipsEvaluationButNotWidget() async {

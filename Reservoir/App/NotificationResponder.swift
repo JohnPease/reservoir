@@ -2,11 +2,20 @@ import Foundation
 import Observation
 import UserNotifications
 
-/// Reads the deep link a budget warning notification carries.
+/// Reads the deep link a notification (budget warning or connection alert) carries.
 enum NotificationDeepLink {
     static func url(from userInfo: [AnyHashable: Any]) -> URL? {
         guard let string = userInfo[UserNotificationCenterClient.deepLinkUserInfoKey] as? String else { return nil }
         return URL(string: string)
+    }
+}
+
+/// Links notifications carry into the app (the widget's Today link is `WidgetDeepLink`).
+enum AppDeepLink {
+    static let settingsURL = URL(string: "reservoir://settings")!
+
+    static func isSettings(_ url: URL) -> Bool {
+        url.scheme == settingsURL.scheme && url.host == settingsURL.host
     }
 }
 

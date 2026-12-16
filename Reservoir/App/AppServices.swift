@@ -22,6 +22,10 @@ final class AppServices {
     /// changes, and the settings model the Settings tab binds to.
     let budgetWarnings: BudgetWarningServices
 
+    /// Bank connection alerts (reservoir-kqy): always on, notified from the background run and
+    /// recorded silently from the foreground.
+    let connectionAlerts: ConnectionAlertNotifier
+
     let backgroundRefreshScheduler: BackgroundRefreshScheduling
     let backgroundRefreshRunner: BackgroundRefreshRunner
 
@@ -30,6 +34,7 @@ final class AppServices {
         isStoreDegraded: Bool,
         widgetPublisher: WidgetSnapshotPublishing = WidgetSnapshotPublisher.makeDefault(),
         budgetWarnings: BudgetWarningServices = .makeDefault(),
+        connectionAlerts: ConnectionAlertNotifier = .makeDefault(),
         backgroundRefreshScheduler: BackgroundRefreshScheduling = NoOpBackgroundRefreshScheduler.makeDefault()
     ) {
         let modelContext = modelContainer.mainContext
@@ -41,11 +46,13 @@ final class AppServices {
         self.importService = importService
         self.widgetPublisher = widgetPublisher
         self.budgetWarnings = budgetWarnings
+        self.connectionAlerts = connectionAlerts
         self.backgroundRefreshScheduler = backgroundRefreshScheduler
         self.backgroundRefreshRunner = BackgroundRefreshRunner(
             importer: importService,
             widgetPublisher: widgetPublisher,
             evaluator: budgetWarnings.monitor,
+            connectionAlerts: connectionAlerts,
             scheduler: backgroundRefreshScheduler,
             modelContext: modelContext,
             isAppActive: { UIApplication.shared.applicationState == .active },

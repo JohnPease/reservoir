@@ -23,11 +23,11 @@ struct BudgetWarningsSection: View {
 
     /// The footer: how often warnings are checked depends on Background App Refresh.
     static func footerText(for status: UIBackgroundRefreshStatus) -> String {
-        let limit = "You'll get at most one of each warning per month."
+        let notes = "You'll get at most one of each warning per month. Reservoir also tells you when a bank needs you to sign in again."
         if status == .available {
-            return "Reservoir checks a few times a day in the background when iOS allows, and whenever you open it. \(limit)"
+            return "Reservoir checks a few times a day in the background when iOS allows, and whenever you open it. \(notes)"
         }
-        return "Background App Refresh is off for Reservoir, so warnings are checked only when you open it. \(limit)"
+        return "Background App Refresh is off for Reservoir, so warnings are checked only when you open it. \(notes)"
     }
 
     var body: some View {
