@@ -7,6 +7,28 @@ import UIKit
 struct BudgetWarningsSection: View {
     @Environment(BudgetWarningSettings.self) private var settings
     @Environment(\.openURL) private var openURL
+    /// Whether iOS lets Reservoir refresh in the background (reservoir-kqy). Read when the
+    /// section is built, so a change made in iOS Settings shows the next time Settings
+    /// renders; a parameter so a test can force each wording.
+    private let backgroundRefreshStatus: UIBackgroundRefreshStatus
+
+    init(backgroundRefreshStatus: UIBackgroundRefreshStatus = BudgetWarningsSection.currentBackgroundRefreshStatus) {
+        self.backgroundRefreshStatus = backgroundRefreshStatus
+    }
+
+    /// The live status, or the one a UI test forces with `UITEST_BACKGROUND_REFRESH_STATUS`.
+    static var currentBackgroundRefreshStatus: UIBackgroundRefreshStatus {
+        UITestScenario.backgroundRefreshStatusOverride ?? UIApplication.shared.backgroundRefreshStatus
+    }
+
+    /// The footer: how often warnings are checked depends on Background App Refresh.
+    static func footerText(for status: UIBackgroundRefreshStatus) -> String {
+        let limit = "You'll get at most one of each warning per month."
+        if status == .available {
+            return "Reservoir checks a few times a day in the background when iOS allows, and whenever you open it. \(limit)"
+        }
+        return "Background App Refresh is off for Reservoir, so warnings are checked only when you open it. \(limit)"
+    }
 
     var body: some View {
         Section {
@@ -34,8 +56,9 @@ struct BudgetWarningsSection: View {
         } header: {
             Text("Notifications")
         } footer: {
-            Text("Warnings are checked when you open Reservoir. You'll get at most one of each warning per month.")
+            Text(Self.footerText(for: backgroundRefreshStatus))
                 .foregroundStyle(Color("ReservoirTextSecondary"))
+                .accessibilityIdentifier("settings.budgetWarnings.footer")
         }
     }
 

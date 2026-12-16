@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import SwiftData
 
 #if DEBUG
@@ -476,6 +477,16 @@ enum UITestScenario: String {
     static func resetPlaidLinkedItemsIfRequested() {
         guard ProcessInfo.processInfo.environment["UITEST_RESET_PLAID_LINKED_ITEMS"] == "1" else { return }
         UserDefaults.standard.removeObject(forKey: "plaid.linkedItems")
+    }
+
+    /// Forces the Settings notifications footer's Background App Refresh wording when
+    /// `UITEST_BACKGROUND_REFRESH_STATUS` is `available` or `denied` (reservoir-kqy).
+    static var backgroundRefreshStatusOverride: UIBackgroundRefreshStatus? {
+        switch ProcessInfo.processInfo.environment["UITEST_BACKGROUND_REFRESH_STATUS"] {
+        case "available": .available
+        case "denied": .denied
+        default: nil
+        }
     }
 
     /// Removes the budget warning toggle and its once-per-month record before launch, when
