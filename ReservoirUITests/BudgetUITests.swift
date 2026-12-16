@@ -40,6 +40,52 @@ final class BudgetUITests: XCTestCase {
         XCTAssertTrue(banner.label.contains("budget is spent"), banner.label)
     }
 
+    // MARK: - Month droplet (reservoir-kjk)
+
+    func testTodayOpensOnTheDailyPageAndSwipesToTheMonth() {
+        let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
+        let daily = app.staticTexts["today.budgetHero.amount"]
+        let monthly = app.staticTexts["today.monthHero.amount"]
+        XCTAssertTrue(daily.waitForExistence(timeout: 5), "opens on the daily page")
+        XCTAssertFalse(monthly.exists, "the month page is hidden until swiped to")
+
+        app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch.swipeLeft()
+        XCTAssertTrue(monthly.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["today.monthHero.stats"].exists)
+        XCTAssertTrue(app.staticTexts["Spent this month"].exists)
+        XCTAssertTrue(app.staticTexts["Left this month"].exists)
+
+        app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch.swipeRight()
+        XCTAssertTrue(daily.waitForExistence(timeout: 5))
+    }
+
+    /// The system page control pages by tapping either side of the current dot.
+    private func tapPageDot(_ app: XCUIApplication, page: Int) {
+        let dots = app.pageIndicators["today.heroPager.dots"]
+        XCTAssertTrue(dots.waitForExistence(timeout: 5))
+        dots.coordinate(withNormalizedOffset: CGVector(dx: page == 2 ? 0.9 : 0.1, dy: 0.5)).tap()
+    }
+
+    func testPageDotsSwitchPages() {
+        let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
+        XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
+        tapPageDot(app, page: 2)
+        XCTAssertTrue(app.staticTexts["today.monthHero.amount"].waitForExistence(timeout: 5))
+        tapPageDot(app, page: 1)
+        XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
+    }
+
+    func testRelaunchOpensOnTheDailyPage() {
+        let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
+        XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
+        tapPageDot(app, page: 2)
+        XCTAssertTrue(app.staticTexts["today.monthHero.amount"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["today.monthHero.amount"].exists)
+    }
+
     func testPlansShowsTheMonthStrip() {
         let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
         app.tabBars.buttons["Plans"].tap()

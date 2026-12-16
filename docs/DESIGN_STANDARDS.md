@@ -82,6 +82,9 @@ decision that generalizes beyond that screen, promote it here.
   correctness requirement, not polish, and needs a unit test covering the
   boundary and clamp/floor behavior (see `STANDARDS.md` §5 for general test
   standards).
+- A marker across a droplet (the tank's daily base, the month droplet's pace) is a dashed line with a small
+  label beside the drop. It is decorative and hidden from VoiceOver because the text under the hero says the
+  same figure.
 - Animation on data-driven visual transitions is a Phase 2 nice-to-have, not
   required for initial delivery of a new visual element.
 

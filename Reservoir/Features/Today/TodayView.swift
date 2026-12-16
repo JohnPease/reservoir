@@ -54,6 +54,9 @@ struct TodayView: View {
     @State private var isShowingCreateGoal = false
     @State private var isShowingCreateBudget = false
     @State private var dismissError: String?
+    /// Which page of the budget hero is showing (reservoir-kjk). Held here, above the layout switch,
+    /// so it survives a fold, an unfold or a rotation; never persisted, so Today opens on the daily page.
+    @State private var heroPage: HeroPage = .today
 
     private let calendar: Calendar = .current
     private let logger = Logger(subsystem: "com.reservoir.app", category: "TodayView")
@@ -195,7 +198,12 @@ struct TodayView: View {
                     HStack(alignment: .top, spacing: 0) {
                         ScrollView {
                             VStack(spacing: 24) {
-                                leadContent(budgetModel: budgetModel, insights: insights, tank: tankView(budgetModel: budgetModel))
+                                leadContent(
+                                    budgetModel: budgetModel,
+                                    insights: insights,
+                                    tank: tankView(budgetModel: budgetModel),
+                                    monthTank: insights.map { MonthTankView(month: $0.month) }
+                                )
                                 addButton
                             }
                             .padding()
@@ -243,22 +251,28 @@ struct TodayView: View {
     }
 
     /// The lead content: the hero (or its tank, when `tank` is given), completion banners and the
-    /// savings or no-goal states.
+    /// savings or no-goal states. `monthTank` is the tank's month page (reservoir-kjk).
     @ViewBuilder
     private func leadContent(
         budgetModel: BudgetCalculator.CardModel?,
         insights: BudgetSummaryCalculator.BudgetInsights?,
-        tank: TodayTankView?
+        tank: TodayTankView?,
+        monthTank: MonthTankView? = nil
     ) -> some View {
         VStack(spacing: 24) {
 
             if let tank {
-                tank
+                if let monthTank {
+                    HeroPager(page: $heroPage) { tank } month: { monthTank }
+                } else {
+                    tank
+                }
             } else if let budgetModel {
                 BudgetHeroCardView(
                     state: budgetModel.state,
                     summary: budgetModel.summary,
                     insights: insights,
+                    page: $heroPage,
                     onChooseAccounts: { tabSelection.selected = .goals }
                 )
             }

@@ -1200,6 +1200,19 @@ with one rule. Screens read it through a `GeometryReader`:
   carry no time of day). In every other layout the budget hero is **the number in the drop**
   (`DropletHeroView`): the amount left printed inside a large droplet with the water rising behind it. Both
   are for the budget only; the savings-goal hero is unchanged.
+- **Month droplet** (reservoir-kjk): swipe the budget hero sideways (or tap beside the system page dots under it, "Today" and
+  "This month") to see the whole month as a droplet, in every Today layout. Today opens on the daily page every
+  launch; the page is held in `TodayView` so it survives a fold, an unfold or a rotation. The month page (`MonthDropletHeroView`, or
+  `MonthTankView` in the landscape layout) shows what is left of this month's budget, a dashed "pace" line where the
+  water should be by the end of today, and "Spent this month" / "Left this month" in place of the daily stat cards.
+  The pace sentence and the recovery banner stay under either page. Figures come from `MonthDropletCalculator`
+  (pure), resolved inside `BudgetSummaryCalculator.insights` as `BudgetInsights.month`: `capacity` is the window budget
+  plus any carried surplus (a carried debt starts the drop partly empty instead of shrinking it), `left` is the
+  budget plus the carry minus spend, and `paceLevel` is that start minus the budgeted-to-date, so the gap between
+  the water and the pace line is exactly the sentence's "under/over pace" amount. In the landscape tank each band is
+  one day's spend (the daily tank's list of purchases becomes a list of days). Identifiers: `today.heroPager`,
+  `today.heroPager.dots`, `today.monthHero`, `today.monthHero.amount`, `today.monthHero.stats`,
+  `today.monthTank`, `today.monthTank.remaining`, `today.monthTank.days`.
 - **Moving water** (`WaterMotion`, `WaterMotionModel`): both droplets tilt their water surface with the phone using
   Core Motion gravity (nothing moves until about 10 degrees of lean, then 1.6x) plus the push of the hand, through a damped spring so it sloshes and settles. The
   angle follows the interface orientation, is clamped to about 50 degrees, runs only while a droplet is on
@@ -1493,6 +1506,10 @@ app is in the foreground.
   (`ReservoirUITests/XCUIApplication+TestHelpers.swift`), which sets
   `UITEST_DISABLE_WIDGET_PUBLISH=1` so the widget publisher is a no-op and a UI
   test never writes the real App Group snapshot or reloads widget timelines.
+- Month droplet (reservoir-kjk): unit tests cover `MonthDropletCalculator` and the identities with
+  `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
+  pages. Swipe feel, dark mode legibility of the pace line, Reduce Motion (a dot tap switches with no animation),
+  VoiceOver (only the visible page and the two dots are read) and the foldable's three layouts are manual.
 - Budget warning notifications (nka.3): UI tests (`BudgetWarningSettingsUITests`) script the
   permission with `UITEST_NOTIFICATION_PERMISSION=allow|deny|alreadyDenied` and reset the toggle
   and record with `UITEST_RESET_BUDGET_WARNINGS=1`; the real system dialog never appears. Real

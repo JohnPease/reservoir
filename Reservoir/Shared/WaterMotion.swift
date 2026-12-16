@@ -117,14 +117,31 @@ struct TiltingWater<Content: View>: View {
 
     @State private var motion = WaterMotion()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.waterIsActive) private var isActive
 
     var body: some View {
         content(WaterState(angle: .radians(motion.angle), ripple: motion.ripple, phase: motion.phase, drops: motion.drops))
-            .onAppear { if !reduceMotion { motion.start() } }
+            .onAppear { if !reduceMotion && isActive { motion.start() } }
             .onDisappear { motion.stop() }
             .onChange(of: reduceMotion) { _, reduce in
-                if reduce { motion.stop() } else { motion.start() }
+                if reduce || !isActive { motion.stop() } else { motion.start() }
             }
+            .onChange(of: isActive) { _, active in
+                if active && !reduceMotion { motion.start() } else { motion.stop() }
+            }
+    }
+}
+
+private struct WaterIsActiveKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False for water that is mounted but not the page showing (the hero pager's other page), so
+    /// it neither reads the motion sensors nor animates while hidden.
+    var waterIsActive: Bool {
+        get { self[WaterIsActiveKey.self] }
+        set { self[WaterIsActiveKey.self] = newValue }
     }
 }
 

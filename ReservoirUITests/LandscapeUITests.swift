@@ -69,6 +69,19 @@ final class LandscapeUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["today.budgetHero"].exists, "the tank replaces the number hero")
     }
 
+    func testTankPagesToTheMonthWithTheDaysSpend() {
+        let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
+        XCTAssertTrue(app.descendants(matching: .any)["today.tank"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["today.monthTank"].exists, "opens on the daily tank")
+        // Landscape is short, so the page dots can sit below the fold of the pane; they are covered in
+        // portrait (testPageDotsSwitchPages), so this test pages by swiping the tank.
+        app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch.swipeLeft()
+        XCTAssertTrue(app.descendants(matching: .any)["today.monthTank"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["today.monthTank.remaining"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["today.monthTank.days"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["today.tank"].exists, "the daily tank is the other page")
+    }
+
     func testCategoryLedgerShowsTheChargesBesideTheList() {
         let app = launchedApp(scenario: "categorizedSpend")
         let card = app.descendants(matching: .any)["today.categoryCard"]

@@ -58,6 +58,50 @@ final class BudgetSummaryCalculatorTests: XCTestCase {
         )
     }
 
+    // MARK: - Month droplet (reservoir-kjk)
+
+    /// The month droplet's water is today's remaining plus the bases of the days still to come, in
+    /// both modes, and it sits exactly `paceDelta` from the pace line.
+    private func assertMonthDroplet(
+        carries: Bool, start: Date, spending: [(Decimal, Date)], on day: Date, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let b = budget(start: start, carries: carries)
+        let t = spending.map { txn($0.0, $0.1) }
+        let result = try XCTUnwrap(insights(b, t, on: day), file: file, line: line)
+        let summary = try XCTUnwrap(
+            BudgetCalculator.summary(budget: b, allTransactions: t, referenceDate: day, calendar: calendar), file: file, line: line
+        )
+        let futureBases = result.monthResult.budgeted == 0 ? 0 : (3100 - result.budgetedToDate)
+        XCTAssertEqual(result.month.left, summary.remaining + futureBases, file: file, line: line)
+        XCTAssertEqual(result.month.left - result.month.paceLevel, result.paceDelta, file: file, line: line)
+        XCTAssertEqual(result.month.spent, result.spent, file: file, line: line)
+    }
+
+    func testInsightsMonthLeftEqualsRemainingPlusFutureBasesInResetMode() throws {
+        try assertMonthDroplet(
+            carries: false, start: date(2026, 9, 1), spending: [(300, date(2026, 10, 3)), (120, date(2026, 10, 4))], on: date(2026, 10, 4)
+        )
+    }
+
+    func testInsightsMonthLeftEqualsRemainingPlusFutureBasesInCarryMode() throws {
+        // September's unspent budget carries into October.
+        try assertMonthDroplet(
+            carries: true, start: date(2026, 9, 1), spending: [(2800, date(2026, 9, 20)), (300, date(2026, 10, 3))], on: date(2026, 10, 4)
+        )
+    }
+
+    func testInsightsMonthPaceGapEqualsPaceDelta() throws {
+        let b = budget(start: date(2026, 9, 1), carries: false)
+        let result = try XCTUnwrap(insights(b, [txn(560, date(2026, 10, 3))], on: date(2026, 10, 4)))
+        // 4 days budgeted = 400, spent 560.
+        XCTAssertEqual(result.paceDelta, -160)
+        XCTAssertEqual(result.month.left, 2540)
+        XCTAssertEqual(result.month.paceLevel, 2700)
+        XCTAssertEqual(result.month.left - result.month.paceLevel, result.paceDelta)
+        XCTAssertEqual(result.month.monthName, "October")
+        XCTAssertEqual(result.month.days.map(\.merchant), ["Oct 3"])
+    }
+
     // MARK: - Sentence
 
     // $3100 / 31 days = $100 per day in October.
