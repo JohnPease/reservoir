@@ -1509,7 +1509,9 @@ push, server or `BGProcessingTask`.
 - **Best effort**: iOS decides when, typically 0 to 3 runs a day, often overnight on the
   charger, and none at all after a force-quit, with Background App Refresh off for Reservoir,
   or in Low Power Mode. Zero runs is not a bug. Settings > Notifications says which case
-  applies (`BudgetWarningsSection.footerText(for:)`).
+  applies (`BudgetWarningsSection.footerText(for:isLowPowerMode:)`): Background App Refresh off,
+  Low Power Mode on (updated live while Settings is showing), or the normal wording, which also
+  says that swiping Reservoir away pauses background checks (a force-quit can't be detected).
 - **Scheduling**: `RootTabView` asks for the next run when the scene goes to `.background`
   (`BackgroundRefreshScheduling.scheduleNext()`, earliest begin one hour out), and every run
   reschedules itself first, so a skipped or cancelled run still leaves one pending. A failed
@@ -1568,7 +1570,8 @@ push, server or `BGProcessingTask`.
      simulated launch posts the connection alert once, tapping it opens Settings, and a second
      simulated launch does not repeat it; after relinking, a new break notifies again;
   7. the Settings footer wording with Background App Refresh on and off (iOS Settings >
-     General > Background App Refresh);
+     General > Background App Refresh), and with Low Power Mode switched on from Control
+     Center while Settings is showing (the footer changes without leaving the screen);
   8. on a background launch, `ModelContainerFactory.liveCanDiscardStore()` sees
      `UIApplication.shared.applicationState == .background`.
 
@@ -1606,7 +1609,7 @@ push, server or `BGProcessingTask`.
   otherwise), `BackgroundRefreshSchedulingTests` the request and the Info.plist keys, and
   `ConnectionAlertTests` the planner, record and notifier (record written before delivery),
   `BackgroundRefreshFooterUITests` the Settings footer wordings (forced with
-  `UITEST_BACKGROUND_REFRESH_STATUS=available|denied`). Real background runs are manual (checklist under
+  `UITEST_BACKGROUND_REFRESH_STATUS=available|denied` and `UITEST_LOW_POWER_MODE=1|0`). Real background runs are manual (checklist under
   "Background refresh (reservoir-kqy)").
 - Budget warning notifications (nka.3): UI tests (`BudgetWarningSettingsUITests`) script the
   permission with `UITEST_NOTIFICATION_PERMISSION=allow|deny|alreadyDenied` and reset the toggle

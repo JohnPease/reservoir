@@ -489,6 +489,15 @@ enum UITestScenario: String {
         }
     }
 
+    /// Forces the footer's Low Power Mode wording when `UITEST_LOW_POWER_MODE` is `1` or `0`.
+    static var lowPowerModeOverride: Bool? {
+        switch ProcessInfo.processInfo.environment["UITEST_LOW_POWER_MODE"] {
+        case "1": true
+        case "0": false
+        default: nil
+        }
+    }
+
     /// Removes the budget warning toggle and its once-per-month record before launch, when
     /// `UITEST_RESET_BUDGET_WARNINGS=1` is set. Both live in `UserDefaults.standard`, which
     /// survives across launches within a test run (same rationale as the resets above).
@@ -930,5 +939,6 @@ enum UITestScenario {
     static var postLinkBackoff: [Duration]? { nil }
     static var plaidURLSession: URLSession { .shared }
     static var backgroundRefreshStatusOverride: UIBackgroundRefreshStatus? { nil }
+    static var lowPowerModeOverride: Bool? { nil }
 }
 #endif
