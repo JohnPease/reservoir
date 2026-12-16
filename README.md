@@ -1479,8 +1479,13 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
   toggle, nka.3). See "Settings tab" under Architecture above.
 - **Budget warning notifications** (nka.3, implemented): an optional local notification
   when the month gets hard to recover or goes over budget, at most one per level per month,
-  checked while the app is open. Turned on under Settings > Notifications; tapping a
-  notification opens Today. See "Budget warning notifications" under Architecture above.
+  checked while the app is open and, best effort, in the background. Turned on under Settings >
+  Notifications; tapping a notification opens Today. See "Budget warning notifications" under
+  Architecture above.
+- **Bank connection alert** (kqy, implemented): an always-on local notification, sent from a
+  background refresh, when a bank needs you to sign in again; it names the bank and tapping it opens
+  Settings. At most one per break, and needs notification permission already granted. See
+  "Background refresh (reservoir-kqy)" under Architecture above.
 - **Home screen widget** (apd, implemented): small, medium, lock screen
   rectangular and inline widgets showing the amount left to spend today (budget
   and/or savings limit), with over-budget, syncing, choose-accounts,
@@ -1518,12 +1523,26 @@ push, server or `BGProcessingTask`.
      never the post-link poll. The run counts as clean when `lastSuccessfulSync` advanced;
   5. stop if the task was cancelled (iOS expired it; cursors persist per page, so partial
      progress is safe);
-  6. refresh the widget now (`WidgetSnapshotPublishing.refreshNow`, not the debounced request);
-  7. only when the import was clean, account backfill is complete and no sync is still active,
+  6. evaluate bank connection alerts (below), clean import or not;
+  7. refresh the widget now (`WidgetSnapshotPublishing.refreshNow`, not the debounced request);
+  8. only when the import was clean, account backfill is complete and no sync is still active,
      evaluate budget warnings (`BudgetWarningMonitor.evaluateNow`).
 
-  The Budget warnings toggle gates only step 7; import, widget refresh and scheduling run
-  regardless. The sync log shows `run start trigger=background`.
+  The Budget warnings toggle gates only step 8; import, connection alerts, widget refresh and
+  scheduling run regardless. The sync log shows `run start trigger=background`.
+- **Bank connection alert**: when a background import finds a bank that needs a sign-in (a
+  `LinkedItem` with `needsAttention`, set on `ITEM_LOGIN_REQUIRED`), the app posts "Bank
+  connection needs attention" / "<bank> needs you to sign in again. Tap to reconnect.", and
+  tapping it opens the Settings tab (`reservoir://settings`, `AppDeepLink`). Always on: there is
+  no toggle, and it never prompts for permission (the prompt belongs to the Budget warnings
+  toggle), so without permission it only records. `ConnectionAlertPlanner` is the pure rule and
+  `ConnectionAlertNotifier` applies it: the `UserDefaults` record
+  `connectionAlerts.notifiedItemIDs.v1` becomes exactly the set of currently broken item IDs
+  after every evaluation, so each break notifies at most once and a relink (which drops the item
+  out of the set) lets a later break notify again. The foreground records silently (on launch,
+  scene active and whenever `needsAttention` changes, including after a relink or unlink): the
+  Settings tab badge already shows the break, so a later background run must not announce it.
+  The notification identifier is `connection-<itemID>`, thread `connection-alerts`.
 - **One import service**: `AppServices` owns the single `TransactionImportService` for the app's
   lifetime, shared by the tabs and the background run, so the two never race on cursors or the
   store.
@@ -1545,9 +1564,12 @@ push, server or `BGProcessingTask`.
   4. with warnings off, a simulated launch still imports and refreshes the widget, with no
      notification;
   5. overnight on the charger, the sync log shows at least one background run (best effort);
-  6. the Settings footer wording with Background App Refresh on and off (iOS Settings >
+  6. with a bank that needs a sign-in (for example Plaid sandbox `ITEM_LOGIN_REQUIRED`), a
+     simulated launch posts the connection alert once, tapping it opens Settings, and a second
+     simulated launch does not repeat it; after relinking, a new break notifies again;
+  7. the Settings footer wording with Background App Refresh on and off (iOS Settings >
      General > Background App Refresh);
-  7. on a background launch, `ModelContainerFactory.liveCanDiscardStore()` sees
+  8. on a background launch, `ModelContainerFactory.liveCanDiscardStore()` sees
      `UIApplication.shared.applicationState == .background`.
 
 ## Testing
@@ -1582,6 +1604,7 @@ push, server or `BGProcessingTask`.
 - Background refresh (kqy): `BackgroundRefreshRunnerTests` cover every guard and ordering rule with fakes,
   `ModelContainerFactoryTests` a garbage store file (replaced when discarding is allowed, untouched
   otherwise), `BackgroundRefreshSchedulingTests` the request and the Info.plist keys, and
+  `ConnectionAlertTests` the planner, record and notifier (record written before delivery),
   `BackgroundRefreshFooterUITests` the Settings footer wordings (forced with
   `UITEST_BACKGROUND_REFRESH_STATUS=available|denied`). Real background runs are manual (checklist under
   "Background refresh (reservoir-kqy)").
