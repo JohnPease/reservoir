@@ -14,14 +14,16 @@ Personal iOS app for tracking spending against a daily limit derived from saving
     separate build configuration), so the environment can change without a
     rebuild.
   - No webhooks (no backend to receive them): transactions are refreshed by
-    polling on app foreground plus a manual pull-to-refresh, not on a
-    background timer.
+    polling on app foreground plus a manual pull-to-refresh, plus one
+    best-effort iOS background app refresh (reservoir-kqy, JP-approved
+    exception to the earlier "no background timer" decision). Still no
+    webhooks, silent push or server.
   - Post-link import (reservoir-xle): a successful Link also starts one
     bounded poll for the new item (re-calls `/transactions/sync` while Plaid
     returns empty + `transactions_update_status: NOT_READY`, backoff
     2/4/8/15/30/30s, about 89s total, then gives up quietly; the next
     foreground or pull-to-refresh sync picks the data up). Still no
-    background timer or webhooks.
+    webhooks.
   - Account-level capture (reservoir-j8t): `/transactions/sync` `account_id`
     is stored on each imported transaction (`plaidAccountID`) and account
     metadata (name, mask, type, subtype) from the response's `accounts` array

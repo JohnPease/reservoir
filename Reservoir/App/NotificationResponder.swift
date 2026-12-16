@@ -2,11 +2,20 @@ import Foundation
 import Observation
 import UserNotifications
 
-/// Reads the deep link a budget warning notification carries.
+/// Reads the deep link a notification (budget warning or connection alert) carries.
 enum NotificationDeepLink {
     static func url(from userInfo: [AnyHashable: Any]) -> URL? {
         guard let string = userInfo[UserNotificationCenterClient.deepLinkUserInfoKey] as? String else { return nil }
         return URL(string: string)
+    }
+}
+
+/// Links notifications carry into the app (the widget's Today link is `WidgetDeepLink`).
+enum AppDeepLink {
+    static let settingsURL = URL(string: "reservoir://settings")!
+
+    static func isSettings(_ url: URL) -> Bool {
+        url.scheme == settingsURL.scheme && url.host == settingsURL.host
     }
 }
 
@@ -32,8 +41,8 @@ final class DeepLinkRouter {
     }
 }
 
-/// `UNUserNotificationCenter`'s delegate: shows warnings while the app is open (foreground-only
-/// warnings would otherwise be silent) and routes a tap to Today. Uses the completion-handler
+/// `UNUserNotificationCenter`'s delegate: shows warnings while the app is open (a warning posted
+/// then would otherwise be silent) and routes a tap to Today. Uses the completion-handler
 /// delegate methods, which are nonisolated, so no actor-isolation conflicts with the
 /// Objective-C protocol; the hop to the main actor is explicit.
 final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate, Sendable {

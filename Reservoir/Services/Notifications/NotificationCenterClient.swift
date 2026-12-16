@@ -8,17 +8,33 @@ protocol NotificationAuthorizing: AnyObject {
     func requestAuthorization() async -> Bool
 }
 
-/// Posts a budget warning to the user.
+/// Posts a notification (budget warning or connection alert) to the user.
 @MainActor
 protocol NotificationScheduling: AnyObject {
-    func deliver(_ content: BudgetWarningNotificationContent)
+    func deliver(_ content: NotificationContent)
 }
 
 /// Used under unit tests and UI tests, where posting a real notification would be a side
 /// effect on the host device.
 @MainActor
 final class NoOpNotificationScheduler: NotificationScheduling {
-    func deliver(_ content: BudgetWarningNotificationContent) {}
+    func deliver(_ content: NotificationContent) {}
+}
+
+/// The permission and posting pieces shared by every kind of notification the app sends.
+@MainActor
+enum NotificationCenterServices {
+    /// The live notification center, or inert doubles under unit tests and UI tests (so the
+    /// real system prompt never appears and nothing is posted to the device).
+    static func makeDefault(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> (authorizer: NotificationAuthorizing, scheduler: NotificationScheduling) {
+        if TestProcessGate.isTestProcess(environment: environment) {
+            return (StubNotificationAuthorizer(environment: environment), NoOpNotificationScheduler())
+        }
+        let client = UserNotificationCenterClient()
+        return (client, client)
+    }
 }
 
 /// Scriptable permission, so UI tests never show the real system prompt. In a test process

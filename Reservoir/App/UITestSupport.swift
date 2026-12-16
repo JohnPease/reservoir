@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import SwiftData
 
 #if DEBUG
@@ -478,12 +479,38 @@ enum UITestScenario: String {
         UserDefaults.standard.removeObject(forKey: "plaid.linkedItems")
     }
 
+    /// Forces the Settings notifications footer's Background App Refresh wording when
+    /// `UITEST_BACKGROUND_REFRESH_STATUS` is `available` or `denied` (reservoir-kqy).
+    static var backgroundRefreshStatusOverride: UIBackgroundRefreshStatus? {
+        switch ProcessInfo.processInfo.environment["UITEST_BACKGROUND_REFRESH_STATUS"] {
+        case "available": .available
+        case "denied": .denied
+        default: nil
+        }
+    }
+
+    /// Forces the footer's Low Power Mode wording when `UITEST_LOW_POWER_MODE` is `1` or `0`.
+    static var lowPowerModeOverride: Bool? {
+        switch ProcessInfo.processInfo.environment["UITEST_LOW_POWER_MODE"] {
+        case "1": true
+        case "0": false
+        default: nil
+        }
+    }
+
     /// Removes the budget warning toggle and its once-per-month record before launch, when
     /// `UITEST_RESET_BUDGET_WARNINGS=1` is set. Both live in `UserDefaults.standard`, which
     /// survives across launches within a test run (same rationale as the resets above).
     static func resetBudgetWarningsIfRequested() {
         guard ProcessInfo.processInfo.environment["UITEST_RESET_BUDGET_WARNINGS"] == "1" else { return }
         BudgetWarningNotificationStore.resetAll()
+    }
+
+    /// Removes the connection alert record before launch, when `UITEST_RESET_CONNECTION_ALERTS=1`
+    /// is set (same rationale as `resetBudgetWarningsIfRequested`).
+    static func resetConnectionAlertsIfRequested() {
+        guard ProcessInfo.processInfo.environment["UITEST_RESET_CONNECTION_ALERTS"] == "1" else { return }
+        ConnectionAlertRecordStore.resetAll()
     }
 
     /// Seeds one `LinkedAccount` ("uitest-account", "Checking ••0000" at "UITest Bank")
@@ -900,5 +927,18 @@ enum UITestScenario: String {
 
         try? context.save()
     }
+}
+#else
+/// Release stand-in for the DEBUG-only UI-test scenarios above: every value is the
+/// production default, so call sites need no `#if DEBUG` and no test-only behaviour exists
+/// in a Release build.
+enum UITestScenario {
+    static var current: UITestScenario? { nil }
+    static var isRefreshHookEnabled: Bool { false }
+    static var isPostLinkHookEnabled: Bool { false }
+    static var postLinkBackoff: [Duration]? { nil }
+    static var plaidURLSession: URLSession { .shared }
+    static var backgroundRefreshStatusOverride: UIBackgroundRefreshStatus? { nil }
+    static var lowPowerModeOverride: Bool? { nil }
 }
 #endif

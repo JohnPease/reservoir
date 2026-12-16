@@ -7,6 +7,45 @@ import UIKit
 struct BudgetWarningsSection: View {
     @Environment(BudgetWarningSettings.self) private var settings
     @Environment(\.openURL) private var openURL
+    /// Whether iOS lets Reservoir refresh in the background (reservoir-kqy). Read when the
+    /// section is built, so a change made in iOS Settings shows the next time Settings
+    /// renders; a parameter so a test can force each wording.
+    private let backgroundRefreshStatus: UIBackgroundRefreshStatus
+    /// Low Power Mode pauses background refresh. Kept current while Settings is showing, since
+    /// it is usually switched from Control Center without leaving the app.
+    @State private var isLowPowerMode: Bool
+
+    init(
+        backgroundRefreshStatus: UIBackgroundRefreshStatus = BudgetWarningsSection.currentBackgroundRefreshStatus,
+        isLowPowerMode: Bool = BudgetWarningsSection.currentLowPowerMode
+    ) {
+        self.backgroundRefreshStatus = backgroundRefreshStatus
+        _isLowPowerMode = State(initialValue: isLowPowerMode)
+    }
+
+    /// The live status, or the one a UI test forces with `UITEST_BACKGROUND_REFRESH_STATUS`.
+    static var currentBackgroundRefreshStatus: UIBackgroundRefreshStatus {
+        UITestScenario.backgroundRefreshStatusOverride ?? UIApplication.shared.backgroundRefreshStatus
+    }
+
+    /// The live setting, or the one a UI test forces with `UITEST_LOW_POWER_MODE`.
+    static var currentLowPowerMode: Bool {
+        UITestScenario.lowPowerModeOverride ?? ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    /// The footer: how often warnings are checked depends on Background App Refresh and Low
+    /// Power Mode. A force-quit can't be detected, so the normal wording mentions it.
+    static func footerText(for status: UIBackgroundRefreshStatus, isLowPowerMode: Bool) -> String {
+        let notes = "You'll get at most one of each warning per month. Reservoir also tells you when a bank needs you to sign in again."
+        guard status == .available else {
+            return "Background App Refresh is off for Reservoir, so warnings are checked only when you open it. \(notes)"
+        }
+        if isLowPowerMode {
+            return "Low Power Mode is on, so background checks are paused and warnings are checked only when you open Reservoir. \(notes)"
+        }
+        return "Reservoir checks a few times a day in the background when iOS allows, and whenever you open it. "
+            + "Background checks pause in Low Power Mode and after you swipe Reservoir away in the app switcher. \(notes)"
+    }
 
     var body: some View {
         Section {
@@ -34,8 +73,14 @@ struct BudgetWarningsSection: View {
         } header: {
             Text("Notifications")
         } footer: {
-            Text("Warnings are checked when you open Reservoir. You'll get at most one of each warning per month.")
+            Text(Self.footerText(for: backgroundRefreshStatus, isLowPowerMode: isLowPowerMode))
                 .foregroundStyle(Color("ReservoirTextSecondary"))
+                .accessibilityIdentifier("settings.budgetWarnings.footer")
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)
+        ) { _ in
+            isLowPowerMode = Self.currentLowPowerMode
         }
     }
 

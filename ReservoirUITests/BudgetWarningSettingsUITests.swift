@@ -69,3 +69,35 @@ final class BudgetWarningSettingsUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "0")
     }
 }
+
+/// reservoir-kqy: the Settings notifications footer says how often warnings are checked, which
+/// depends on Background App Refresh and Low Power Mode. `UITEST_BACKGROUND_REFRESH_STATUS` and
+/// `UITEST_LOW_POWER_MODE` force each state.
+final class BackgroundRefreshFooterUITests: XCTestCase {
+    private func footer(status: String, lowPowerMode: Bool = false) -> XCUIElement {
+        let app = XCUIApplication.reservoirApp()
+        app.launchEnvironment["UITEST_SCENARIO"] = "normal"
+        app.launchEnvironment["UITEST_BACKGROUND_REFRESH_STATUS"] = status
+        app.launchEnvironment["UITEST_LOW_POWER_MODE"] = lowPowerMode ? "1" : "0"
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Settings"].tap()
+        let footer = app.staticTexts["settings.budgetWarnings.footer"]
+        XCTAssertTrue(footer.waitForExistence(timeout: 5))
+        return footer
+    }
+
+    func testFooterMentionsBackgroundChecksWhenRefreshIsAvailable() {
+        XCTAssertTrue(footer(status: "available").label.contains("checks a few times a day in the background"))
+    }
+
+    func testFooterSaysChecksArePausedInLowPowerMode() {
+        XCTAssertTrue(footer(status: "available", lowPowerMode: true).label.contains("Low Power Mode is on"))
+    }
+
+    func testFooterSaysRefreshIsOffWhenDenied() {
+        let label = footer(status: "denied").label
+        XCTAssertTrue(label.contains("Background App Refresh is off for Reservoir"))
+        XCTAssertTrue(label.contains("only when you open it"))
+    }
+}

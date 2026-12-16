@@ -5,10 +5,10 @@ import UserNotifications
 /// Test doubles shared by the budget warning notifier, monitor and settings tests.
 @MainActor
 final class RecordingScheduler: NotificationScheduling {
-    private(set) var delivered: [BudgetWarningNotificationContent] = []
+    private(set) var delivered: [NotificationContent] = []
     /// Runs at the moment of delivery, before it is recorded here.
     var onDeliver: (() -> Void)?
-    func deliver(_ content: BudgetWarningNotificationContent) {
+    func deliver(_ content: NotificationContent) {
         onDeliver?()
         delivered.append(content)
     }
@@ -212,7 +212,7 @@ final class BudgetWarningNotifierTests: XCTestCase {
         let absentGranted = await absent.requestAuthorization()
         XCTAssertFalse(absentGranted)
 
-        NoOpNotificationScheduler().deliver(BudgetWarningNotificationContent(
+        NoOpNotificationScheduler().deliver(NotificationContent(
             title: "t", body: "b", identifier: "i", threadIdentifier: "t", deepLink: URL(string: "reservoir://today")!
         ))
     }
