@@ -75,7 +75,7 @@ Project layout:
 
 ```
 Reservoir/
-  App/            — entry point, RootTabView, ModelContainer setup
+  App/            — entry point, RootTabView, AppServices (app-lifetime services), ModelContainerFactory
   Features/       — one folder per tab (Today, Plans, Transactions, Settings; Plans = the Goals/ and Budget/ folders; wide layouts and landscape are described under "Wide screens, landscape and the month strip")
   Models/         — SwiftData @Model types
     Migrations/   — VersionedSchema (SchemaV1, SchemaV2, …) + SchemaMigrationPlan
@@ -84,6 +84,7 @@ Reservoir/
     Widget/       — snapshot/planner/presentation code compiled into BOTH the app and the widget extension
   Services/Widget/ — WidgetSnapshotBuilder + WidgetSnapshotPublisher (app only)
   Services/Notifications/ — budget warning notifications: planner, record store, notifier, monitor, settings model, notification center client
+  Services/BackgroundRefresh/ — background app refresh: runner and scheduler (reservoir-kqy)
   Resources/      — assets
 ReservoirWidget/   — WidgetKit extension (provider, views, Info.plist, entitlements)
 ReservoirTests/    — XCTest
@@ -806,12 +807,14 @@ double-counted.
 
 **Foreground refresh + pull-to-refresh triggers** (adq.6.4): wires
 `TransactionImportService` to its two real, permanent triggers per
-PROJECT_SPEC's locked "no webhooks/no background timer" decision — a manual
-debug button is no longer the only way to run an import.
-  - `RootTabView` (`App/RootTabView.swift`) owns the app's one shared
-    `TransactionImportService` instance (constructed lazily in `.task`),
-    injected to every tab via `.environment(_:)` — exactly one
-    `mergeQueue`/`isImporting` for the whole app, not one per tab/view.
+PROJECT_SPEC's locked "no webhooks/no background timer" decision (since
+relaxed for one best-effort iOS background refresh, see "Background refresh
+(reservoir-kqy)") — a manual debug button is no longer the only way to run an import.
+  - `AppServices` (`App/AppServices.swift`), built once by `ReservoirApp`, owns the
+    app's one shared `TransactionImportService` instance, which `RootTabView`
+    injects to every tab via `.environment(_:)` — exactly one
+    `mergeQueue`/`isImporting` for the whole app, not one per tab/view (and
+    the background refresh shares it rather than building a second).
   - `RootTabView` observes `\.scenePhase` and calls
     `TransactionImportService.handleScenePhaseTransition(to:)` on every
     change. SwiftUI fires `.onChange(of: scenePhase)` once per discrete phase
@@ -1298,20 +1301,22 @@ spend today on the home screen (small, medium) and lock screen
 A local notification when the month reaches **Hard to recover** or **Over budget** (the two
 `BudgetWarningLevel`s the Today banner already shows: `hardToRecover` and
 `pointOfNoReturn`). Off by default, switched on under Settings > Notifications > Budget
-warnings. There is no backend, no push and no background work: the checks run only while the
-app is in the foreground.
+warnings. There is no backend and no push. The checks run while the app is in the foreground
+and, best effort, in a background refresh (see "Background refresh (reservoir-kqy)" below).
 
-- **Triggers (foreground only)**: `RootTabView.requestDerivedStateRefresh()` asks both the
+- **Triggers (foreground)**: `RootTabView.requestDerivedStateRefresh()` asks both the
   widget publisher and `BudgetWarningMonitor` to refresh on launch, scene-active, backfill
   completion, a sync ending, the midnight tick, turning the toggle on, and any SwiftData
   save (so editing the budget in Plans or importing transactions re-evaluates). The monitor
   debounces (500 ms) and holds evaluation while a sync is active (`isSyncActive`), then
   re-evaluates when it ends. While the toggle is off (the default) it does nothing at all: no
-  fetch, no calculation, no scheduled task. There is deliberately no background timer or webhook; background
-  refresh is a follow-up (reservoir-kqy).
+  fetch, no calculation, no scheduled task. The background refresh calls the same monitor
+  (`evaluateNow`) after its import, and the toggle still gates it: with warnings off a
+  background run still imports and refreshes the widget, but never evaluates.
 - **One entry point**: `BudgetWarningNotifier.evaluate(result:isAccountBackfillComplete:)` is
-  UI-free and the only code that reads or writes the "already notified" record, so a future
-  background refresh can call it directly. It awaits the permission status (its only
+  UI-free and the only code that reads or writes the "already notified" record, so the
+  foreground and the background refresh share one de-dup record (a level posted in the
+  background is not posted again when the app opens). It awaits the permission status (its only
   suspension point), then synchronously loads the record, decides, writes the record and
   only then posts, so overlapping evaluations cannot post twice.
 - **De-dup record**: `UserDefaults` key `budgetWarnings.notifiedRecord.v1` holds the month
@@ -1488,6 +1493,63 @@ app is in the foreground.
   [`docs/PROJECT_SPEC.md`](docs/PROJECT_SPEC.md) and as beads under the
   `reservoir-adq` epic (`bd show reservoir-adq`).
 
+### Background refresh (reservoir-kqy)
+
+So a budget warning can fire while the app is closed, the app asks iOS for a
+`BGAppRefreshTask` (identifier `com.johnpease.Reservoir.refresh`, declared in `project.yml` as
+`UIBackgroundModes: fetch` plus `BGTaskSchedulerPermittedIdentifiers`). This is a JP-approved
+exception to the earlier "no background timer" decision; there are still no webhooks, silent
+push, server or `BGProcessingTask`.
+
+- **Best effort**: iOS decides when, typically 0 to 3 runs a day, often overnight on the
+  charger, and none at all after a force-quit, with Background App Refresh off for Reservoir,
+  or in Low Power Mode. Zero runs is not a bug. Settings > Notifications says which case
+  applies (`BudgetWarningsSection.footerText(for:)`).
+- **Scheduling**: `RootTabView` asks for the next run when the scene goes to `.background`
+  (`BackgroundRefreshScheduling.scheduleNext()`, earliest begin one hour out), and every run
+  reschedules itself first, so a skipped or cancelled run still leaves one pending. A failed
+  submit is written to the sync log, never shown.
+- **What a run does** (`BackgroundRefreshRunner.run()`, registered with the scene's
+  `.backgroundTask(.appRefresh(...))` in `ReservoirApp`):
+  1. reschedule;
+  2. stop if the store is degraded (see below);
+  3. stop if the app is active (the foreground triggers cover it);
+  4. `runImport(trigger: "background")`, the same incremental import as pull-to-refresh and
+     never the post-link poll. The run counts as clean when `lastSuccessfulSync` advanced;
+  5. stop if the task was cancelled (iOS expired it; cursors persist per page, so partial
+     progress is safe);
+  6. refresh the widget now (`WidgetSnapshotPublishing.refreshNow`, not the debounced request);
+  7. only when the import was clean, account backfill is complete and no sync is still active,
+     evaluate budget warnings (`BudgetWarningMonitor.evaluateNow`).
+
+  The Budget warnings toggle gates only step 7; import, widget refresh and scheduling run
+  regardless. The sync log shows `run start trigger=background`.
+- **One import service**: `AppServices` owns the single `TransactionImportService` for the app's
+  lifetime, shared by the tabs and the background run, so the two never race on cursors or the
+  store.
+- **Store safety** (`ModelContainerFactory`): a store that fails to open is deleted and
+  recreated only when `UIApplication` is not `.background` and protected data is available. A
+  background launch on a locked phone can fail to open a healthy store, so it falls back to an
+  in-memory container instead and leaves the file alone. That fallback (also reachable in the
+  foreground) is a degraded store: `AppServices` builds no import service for it, because
+  importing would advance the Plaid cursors while the rows vanish with the process.
+- **Manual device test** (cannot be automated). With the debugger attached and the app
+  backgrounded, run `e -l objc -- (void)[[BGTaskScheduler sharedScheduler]
+  _simulateLaunchForTaskWithIdentifier:@"com.johnpease.Reservoir.refresh"]`, then resume:
+  1. the sync log shows `run start trigger=background` and the widget updates;
+  2. with warnings on and a budget lowered so the next import crosses Hard to recover, the
+     simulated launch posts the notification and opening the app afterwards does not post it
+     again;
+  3. `_simulateExpirationForTaskWithIdentifier:` mid-import does not crash, the sync log shows
+     the cancellation, and the next simulated launch still works;
+  4. with warnings off, a simulated launch still imports and refreshes the widget, with no
+     notification;
+  5. overnight on the charger, the sync log shows at least one background run (best effort);
+  6. the Settings footer wording with Background App Refresh on and off (iOS Settings >
+     General > Background App Refresh);
+  7. on a background launch, `ModelContainerFactory.liveCanDiscardStore()` sees
+     `UIApplication.shared.applicationState == .background`.
+
 ## Testing
 
 - Unit tests: `ReservoirTests/` (XCTest) — run via Xcode (⌘U) or:
@@ -1510,6 +1572,12 @@ app is in the foreground.
   `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
   pages. Swipe feel, dark mode legibility of the pace line, Reduce Motion (a dot tap switches with no animation),
   VoiceOver (only the visible page and the two dots are read) and the foldable's three layouts are manual.
+- Background refresh (kqy): `BackgroundRefreshRunnerTests` cover every guard and ordering rule with fakes,
+  `ModelContainerFactoryTests` a garbage store file (replaced when discarding is allowed, untouched
+  otherwise), `BackgroundRefreshSchedulingTests` the request and the Info.plist keys, and
+  `BackgroundRefreshFooterUITests` the Settings footer wordings (forced with
+  `UITEST_BACKGROUND_REFRESH_STATUS=available|denied`). Real background runs are manual (checklist under
+  "Background refresh (reservoir-kqy)").
 - Budget warning notifications (nka.3): UI tests (`BudgetWarningSettingsUITests`) script the
   permission with `UITEST_NOTIFICATION_PERMISSION=allow|deny|alreadyDenied` and reset the toggle
   and record with `UITEST_RESET_BUDGET_WARNINGS=1`; the real system dialog never appears. Real
