@@ -28,10 +28,12 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
                 PagerLayout(current: page == .today ? 0 : 1) {
                     today()
                         .containerRelativeFrame(.horizontal)
+                        .environment(\.waterIsActive, page == .today)
                         .id(HeroPage.today)
                         .accessibilityHidden(page != .today)
                     month()
                         .containerRelativeFrame(.horizontal)
+                        .environment(\.waterIsActive, page == .month)
                         .id(HeroPage.month)
                         .accessibilityHidden(page != .month)
                 }

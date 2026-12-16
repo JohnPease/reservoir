@@ -12,7 +12,8 @@ struct MonthTankView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let day = month.day
+        return VStack(alignment: .leading, spacing: 16) {
             Text("\(month.monthName) budget")
                 .font(.headline)
                 .foregroundStyle(Color("ReservoirTextPrimary"))
@@ -20,7 +21,7 @@ struct MonthTankView: View {
                 SlicedDropView(
                     scale: month.capacity,
                     level: month.left,
-                    slices: DayStepsCalculator.slices(for: month.day),
+                    slices: DayStepsCalculator.slices(for: day),
                     isOver: month.isOver,
                     marker: pace
                 )
@@ -45,7 +46,7 @@ struct MonthTankView: View {
             DropStepsList(
                 startTitle: "Start of \(month.monthName)",
                 start: month.startLevel,
-                steps: month.day.steps,
+                steps: day.steps,
                 emptyText: "Nothing spent yet this month.",
                 identifier: "today.monthTank.days"
             )
