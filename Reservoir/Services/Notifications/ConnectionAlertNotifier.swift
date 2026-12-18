@@ -43,9 +43,9 @@ protocol ConnectionAlertEvaluating: AnyObject {
 /// on: no toggle, and it never asks for permission itself (the prompt belongs to the Budget
 /// warnings toggle); without permission it only records.
 ///
-/// Like `BudgetWarningNotifier`, `evaluate` suspends only to read the permission status.
-/// Everything after it (read the items, decide, write the record, deliver) runs synchronously
-/// on the main actor, and the record is written before delivery.
+/// Like `BudgetWarningNotifier`, `evaluate` suspends only to read the permission status, and
+/// only when delivering. Everything after it (read the items, decide, write the record,
+/// deliver) runs synchronously on the main actor, and the record is written before delivery.
 @MainActor
 final class ConnectionAlertNotifier: ConnectionAlertEvaluating {
     private let store: ConnectionAlertRecordStoring
@@ -72,13 +72,14 @@ final class ConnectionAlertNotifier: ConnectionAlertEvaluating {
     }
 
     func evaluate(deliver: Bool) async {
-        let authorization = await authorizer.authorizationStatus()
+        // Recording silently needs no permission, so it never suspends: overlapping
+        // foreground calls then finish in the order they were made.
+        let canDeliver = deliver ? await authorizer.authorizationStatus().allowsDelivery : false
         // No suspension point below this line.
         let decision = ConnectionAlertPlanner.decide(
             brokenItems: itemStore.loadAll().filter(\.needsAttention),
             notifiedIDs: store.loadNotifiedIDs(),
-            authorization: authorization,
-            deliver: deliver
+            canDeliver: canDeliver
         )
         store.saveNotifiedIDs(decision.record)
         for item in decision.toNotify {

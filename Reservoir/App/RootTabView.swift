@@ -124,7 +124,9 @@ struct RootTabView: View {
             if newPhase == .background { services.backgroundRefreshScheduler.scheduleNext() }
             if newPhase == .active {
                 requestDerivedStateRefresh()
-                recordConnectionAlerts()
+                // The user sees the Settings badge from now on, so a later background run must
+                // not announce a break they already know of.
+                services.recordConnectionAlertsSilently()
                 // Permission may have been changed in iOS Settings while away.
                 Task { await budgetWarnings.settings.refreshAuthorization() }
             }
@@ -135,9 +137,6 @@ struct RootTabView: View {
         // budget or account-selection edits, import completion).
         .onChange(of: importService?.isAccountBackfillComplete) { requestDerivedStateRefresh() }
         .onChange(of: importService?.isSyncActive) { requestDerivedStateRefresh() }
-        // A break found, or fixed by a relink or unlink (reservoir-kqy): the Settings badge
-        // already shows it, so the record is updated without a notification.
-        .onChange(of: importService?.needsAttention) { recordConnectionAlerts() }
         .onChange(of: budgetWarnings.settings.isEnabled) { requestDerivedStateRefresh() }
         .onChange(of: todayClock.referenceDate) { requestDerivedStateRefresh() }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
@@ -160,15 +159,6 @@ struct RootTabView: View {
             isAccountBackfillComplete: isAccountBackfillComplete,
             isSyncActive: importService?.isSyncActive ?? false
         )
-    }
-
-    /// Records the currently broken bank connections as handled, silently: the user sees the
-    /// Settings badge, so a later background run must not announce a break they already know of.
-    /// Only while active: a background run in a suspended (not terminated) app also changes
-    /// `needsAttention`, and recording it here first would swallow that run's notification.
-    private func recordConnectionAlerts() {
-        guard scenePhase == .active else { return }
-        Task { await services.connectionAlerts.evaluate(deliver: false) }
     }
 
     /// The widget and budget warning notifications open Today; a connection alert opens Settings.

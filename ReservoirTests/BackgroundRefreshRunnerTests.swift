@@ -11,9 +11,11 @@ private final class FakeImporter: BackgroundRefreshImporting {
     var advancesLastSync = true
     var onRun: (() -> Void)?
     private(set) var triggers: [String] = []
+    private(set) var drainFlags: [Bool] = []
 
-    func runImport(trigger: String) async {
+    func runImport(trigger: String, drainsQueuedPostLinkImports: Bool) async {
         triggers.append(trigger)
+        drainFlags.append(drainsQueuedPostLinkImports)
         onRun?()
         if advancesLastSync { lastSuccessfulSync = Date(timeIntervalSince1970: 1_000 + Double(triggers.count)) }
     }
@@ -89,7 +91,6 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
 
     private func makeRunner(
         isAppActive: Bool = false,
-        isStoreDegraded: Bool = false,
         evaluator: BudgetWarningImmediateEvaluating? = nil,
         hasImporter: Bool = true
     ) -> BackgroundRefreshRunner {
@@ -101,8 +102,7 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
             scheduler: scheduler,
             modelContext: context,
             syncLog: log,
-            isAppActive: { isAppActive },
-            isStoreDegraded: isStoreDegraded
+            isAppActive: { isAppActive }
         )
     }
 
@@ -123,12 +123,9 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
         XCTAssertTrue(scheduledBeforeImport)
     }
 
-    func testDegradedStoreSchedulesButDoesNothingElse() async {
-        await makeRunner(isStoreDegraded: true).run()
-        XCTAssertEqual(scheduler.scheduleCount, 1)
-        XCTAssertTrue(importer.triggers.isEmpty)
-        XCTAssertTrue(widget.refreshNowFlags.isEmpty)
-        XCTAssertTrue(evaluator.flags.isEmpty)
+    func testNeverStartsThePostLinkPoll() async {
+        await makeRunner().run()
+        XCTAssertEqual(importer.drainFlags, [false])
     }
 
     func testMissingImporterIsTreatedAsUnavailableStore() async {
@@ -154,7 +151,7 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
         XCTAssertTrue(evaluator.flags.isEmpty)
     }
 
-    func testCancelledAfterImportDoesNeitherWidgetNorEvaluation() async {
+    func testCancelledAfterImportStillRefreshesWidgetButDoesNotEvaluate() async {
         let runner = makeRunner()
         let task = Task { @MainActor in
             await runner.run()
@@ -162,7 +159,7 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
         importer.onRun = { task.cancel() }
         await task.value
         XCTAssertEqual(importer.triggers, ["background"])
-        XCTAssertTrue(widget.refreshNowFlags.isEmpty)
+        XCTAssertEqual(widget.refreshNowFlags, [true])
         XCTAssertTrue(evaluator.flags.isEmpty)
         XCTAssertEqual(scheduler.scheduleCount, 1)
     }
@@ -179,17 +176,17 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
         XCTAssertEqual(connectionAlerts.deliverFlags, [true])
     }
 
-    func testConnectionAlertsAreSkippedWhenCancelled() async {
+    func testConnectionAlertsStillRunWhenCancelledAfterImport() async {
         let runner = makeRunner()
         let task = Task { @MainActor in await runner.run() }
         importer.onRun = { task.cancel() }
         await task.value
-        XCTAssertTrue(connectionAlerts.deliverFlags.isEmpty)
+        XCTAssertEqual(connectionAlerts.deliverFlags, [true])
     }
 
     func testConnectionAlertsAreSkippedWhenNothingWasImported() async {
         await makeRunner(isAppActive: true).run()
-        await makeRunner(isStoreDegraded: true).run()
+        await makeRunner(hasImporter: false).run()
         XCTAssertTrue(connectionAlerts.deliverFlags.isEmpty)
     }
 
@@ -228,7 +225,7 @@ final class BackgroundRefreshRunnerTests: XCTestCase {
 
     func testSkipsAreLogged() async {
         await makeRunner(isAppActive: true).run()
-        await makeRunner(isStoreDegraded: true).run()
+        await makeRunner(hasImporter: false).run()
         XCTAssertEqual(log.entries().count, 2)
     }
 }

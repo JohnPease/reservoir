@@ -16,18 +16,16 @@ enum ConnectionAlertPlanner {
     }
 
     /// `brokenItems` are the linked items with `needsAttention`. A break is announced at most
-    /// once: only when it is not in `notifiedIDs`, delivery is allowed (`deliver`, false in the
-    /// foreground, where the Settings badge already shows it) and notification permission
-    /// allows. The record is updated either way, so a break seen without delivery is never
+    /// once: only when it is not in `notifiedIDs` and `canDeliver` (a background run with
+    /// notification permission; false in the foreground, where the Settings badge already
+    /// shows it). The record is updated either way, so a break seen without delivery is never
     /// announced later.
     static func decide(
         brokenItems: [LinkedItem],
         notifiedIDs: Set<String>,
-        authorization: NotificationAuthorization,
-        deliver: Bool
+        canDeliver: Bool
     ) -> Decision {
-        let canDeliver = deliver && authorization.allowsDelivery
-        return Decision(
+        Decision(
             toNotify: canDeliver ? brokenItems.filter { !notifiedIDs.contains($0.itemID) } : [],
             record: Set(brokenItems.map(\.itemID))
         )

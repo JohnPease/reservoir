@@ -8,7 +8,7 @@ final class ConnectionAlertPlannerTests: XCTestCase {
 
     func testNewBreakNotifiesAndIsRecorded() {
         let decision = ConnectionAlertPlanner.decide(
-            brokenItems: [item("a")], notifiedIDs: [], authorization: .authorized, deliver: true
+            brokenItems: [item("a")], notifiedIDs: [], canDeliver: true
         )
         XCTAssertEqual(decision.toNotify.map(\.itemID), ["a"])
         XCTAssertEqual(decision.record, ["a"])
@@ -16,7 +16,7 @@ final class ConnectionAlertPlannerTests: XCTestCase {
 
     func testAlreadyNotifiedBreakIsNotRepeated() {
         let decision = ConnectionAlertPlanner.decide(
-            brokenItems: [item("a"), item("b")], notifiedIDs: ["a"], authorization: .provisional, deliver: true
+            brokenItems: [item("a"), item("b")], notifiedIDs: ["a"], canDeliver: true
         )
         XCTAssertEqual(decision.toNotify.map(\.itemID), ["b"])
         XCTAssertEqual(decision.record, ["a", "b"])
@@ -24,29 +24,19 @@ final class ConnectionAlertPlannerTests: XCTestCase {
 
     func testRecoveredItemDropsOutSoALaterBreakNotifiesAgain() {
         let recovered = ConnectionAlertPlanner.decide(
-            brokenItems: [], notifiedIDs: ["a"], authorization: .authorized, deliver: true
+            brokenItems: [], notifiedIDs: ["a"], canDeliver: true
         )
         XCTAssertTrue(recovered.toNotify.isEmpty)
         XCTAssertEqual(recovered.record, [])
         let again = ConnectionAlertPlanner.decide(
-            brokenItems: [item("a")], notifiedIDs: recovered.record, authorization: .authorized, deliver: true
+            brokenItems: [item("a")], notifiedIDs: recovered.record, canDeliver: true
         )
         XCTAssertEqual(again.toNotify.map(\.itemID), ["a"])
     }
 
-    func testDeniedOrUndeterminedPermissionRecordsButSendsNothing() {
-        for status in [NotificationAuthorization.denied, .notDetermined] {
-            let decision = ConnectionAlertPlanner.decide(
-                brokenItems: [item("a")], notifiedIDs: [], authorization: status, deliver: true
-            )
-            XCTAssertTrue(decision.toNotify.isEmpty)
-            XCTAssertEqual(decision.record, ["a"])
-        }
-    }
-
-    func testDeliverFalseRecordsSilently() {
+    func testCannotDeliverRecordsSilently() {
         let decision = ConnectionAlertPlanner.decide(
-            brokenItems: [item("a")], notifiedIDs: [], authorization: .authorized, deliver: false
+            brokenItems: [item("a")], notifiedIDs: [], canDeliver: false
         )
         XCTAssertTrue(decision.toNotify.isEmpty)
         XCTAssertEqual(decision.record, ["a"])
@@ -125,6 +115,17 @@ final class ConnectionAlertNotifierTests: XCTestCase {
         XCTAssertEqual(record.ids, ["a"])
         await notifier.evaluate(deliver: true)
         XCTAssertTrue(scheduler.delivered.isEmpty)
+    }
+
+    func testSilentRecordingDoesNotWaitForThePermissionStatus() async {
+        link("a", broken: true)
+        // A held authorizer would never return; recording silently must not ask it.
+        let notifier = ConnectionAlertNotifier(
+            store: record, itemStore: itemStore,
+            authorizer: ControlledAuthorizer(status: .authorized, holding: true), scheduler: scheduler
+        )
+        await notifier.evaluate(deliver: false)
+        XCTAssertEqual(record.ids, ["a"])
     }
 
     func testDeniedPermissionStillRecords() async {

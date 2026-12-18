@@ -24,7 +24,7 @@ final class AppServices {
 
     /// Bank connection alerts (reservoir-kqy): always on, notified from the background run and
     /// recorded silently from the foreground.
-    let connectionAlerts: ConnectionAlertNotifier
+    let connectionAlerts: ConnectionAlertEvaluating
 
     let backgroundRefreshScheduler: BackgroundRefreshScheduling
     let backgroundRefreshRunner: BackgroundRefreshRunner
@@ -34,8 +34,9 @@ final class AppServices {
         isStoreDegraded: Bool,
         widgetPublisher: WidgetSnapshotPublishing = WidgetSnapshotPublisher.makeDefault(),
         budgetWarnings: BudgetWarningServices = .makeDefault(),
-        connectionAlerts: ConnectionAlertNotifier = .makeDefault(),
-        backgroundRefreshScheduler: BackgroundRefreshScheduling = NoOpBackgroundRefreshScheduler.makeDefault()
+        connectionAlerts: ConnectionAlertEvaluating = ConnectionAlertNotifier.makeDefault(),
+        backgroundRefreshScheduler: BackgroundRefreshScheduling = NoOpBackgroundRefreshScheduler.makeDefault(),
+        isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }
     ) {
         let modelContext = modelContainer.mainContext
         let importService = isStoreDegraded ? nil : TransactionImportService(
@@ -55,8 +56,21 @@ final class AppServices {
             connectionAlerts: connectionAlerts,
             scheduler: backgroundRefreshScheduler,
             modelContext: modelContext,
-            isAppActive: { UIApplication.shared.applicationState == .active },
-            isStoreDegraded: isStoreDegraded
+            isAppActive: isAppActive
         )
+        // A break found or fixed while the app is open shows on the Settings badge, so it is
+        // recorded without a notification. Not while inactive: a background run (also in a
+        // suspended, not terminated, app) changes the breaks too, and recording them here first
+        // would swallow that run's notification.
+        importService?.onNeedsAttentionChange = { [weak self] in
+            if isAppActive() { self?.recordConnectionAlertsSilently() }
+        }
+    }
+
+    /// Records the currently broken bank connections as already handled, without a
+    /// notification. `RootTabView` calls it as the app becomes active.
+    func recordConnectionAlertsSilently() {
+        let connectionAlerts = connectionAlerts
+        Task { await connectionAlerts.evaluate(deliver: false) }
     }
 }

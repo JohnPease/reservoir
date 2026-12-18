@@ -117,7 +117,7 @@ change to a `@Model` type's shape (new/removed/retyped field) requires a new
 `SchemaVN`, not an in-place edit to the current one — an in-place edit means
 a store created from an older build no longer matches the version its data
 was validated against, and `ModelContainer(for:migrationPlan:)` fails to open
-it (see `ReservoirApp.makeModelContainer`'s corrupted-store fallback, which
+it (see `ModelContainerFactory`'s corrupted-store fallback, which
 deletes the on-disk store as a last resort — exactly what a missing
 migration stage would trigger for real user data).
 
@@ -1510,7 +1510,7 @@ push, server or `BGProcessingTask`.
   charger, and none at all after a force-quit, with Background App Refresh off for Reservoir,
   or in Low Power Mode. Zero runs is not a bug. Settings > Notifications says which case
   applies (`BudgetWarningsSection.footerText(for:isLowPowerMode:)`): Background App Refresh off,
-  Low Power Mode on (updated live while Settings is showing), or the normal wording, which also
+  Low Power Mode on (both updated live while Settings is showing), or the normal wording, which also
   says that swiping Reservoir away pauses background checks (a force-quit can't be detected).
 - **Scheduling**: `RootTabView` asks for the next run when the scene goes to `.background`
   (`BackgroundRefreshScheduling.scheduleNext()`, earliest begin one hour out), and every run
@@ -1519,14 +1519,17 @@ push, server or `BGProcessingTask`.
 - **What a run does** (`BackgroundRefreshRunner.run()`, registered with the scene's
   `.backgroundTask(.appRefresh(...))` in `ReservoirApp`):
   1. reschedule;
-  2. stop if the store is degraded (see below);
+  2. stop if the store is degraded (no import service, see below);
   3. stop if the app is active (the foreground triggers cover it);
-  4. `runImport(trigger: "background")`, the same incremental import as pull-to-refresh and
-     never the post-link poll. The run counts as clean when `lastSuccessfulSync` advanced;
-  5. stop if the task was cancelled (iOS expired it; cursors persist per page, so partial
-     progress is safe);
-  6. evaluate bank connection alerts (below), clean import or not;
-  7. refresh the widget now (`WidgetSnapshotPublishing.refreshNow`, not the debounced request);
+  4. `runImport(trigger: "background", drainsQueuedPostLinkImports: false)`, the same
+     incremental import as pull-to-refresh. It never starts the post-link poll, which would
+     outlive the time budget; a just-linked item still waiting for it is polled by the next
+     foreground run. The run counts as clean when `lastSuccessfulSync` advanced;
+  5. evaluate bank connection alerts (below), clean import or not;
+  6. refresh the widget now (`WidgetSnapshotPublishing.refreshNow`, not the debounced request).
+     Steps 5 and 6 run even if iOS expired the task during the import: both are quick, and the
+     import may already have saved rows (cursors persist per page);
+  7. stop if the task was cancelled;
   8. only when the import was clean, account backfill is complete and no sync is still active,
      evaluate budget warnings (`BudgetWarningMonitor.evaluateNow`).
 
@@ -1541,19 +1544,27 @@ push, server or `BGProcessingTask`.
   `ConnectionAlertNotifier` applies it: the `UserDefaults` record
   `connectionAlerts.notifiedItemIDs.v1` becomes exactly the set of currently broken item IDs
   after every evaluation, so each break notifies at most once and a relink (which drops the item
-  out of the set) lets a later break notify again. The foreground records silently (on launch,
-  scene active and whenever `needsAttention` changes, including after a relink or unlink): the
+  out of the set) lets a later break notify again. The foreground records silently, without
+  reading the permission status: when the scene becomes active, and whenever
+  `TransactionImportService.needsAttentionItemIDs` changes while the app is active (a second
+  bank breaking, a relink or an unlink; `AppServices` wires `onNeedsAttentionChange`). The
   Settings tab badge already shows the break, so a later background run must not announce it.
+  Not while inactive: a background run in a suspended app changes the breaks too, and must
+  deliver them itself.
   The notification identifier is `connection-<itemID>`, thread `connection-alerts`.
 - **One import service**: `AppServices` owns the single `TransactionImportService` for the app's
   lifetime, shared by the tabs and the background run, so the two never race on cursors or the
   store.
-- **Store safety** (`ModelContainerFactory`): a store that fails to open is deleted and
-  recreated only when `UIApplication` is not `.background` and protected data is available. A
-  background launch on a locked phone can fail to open a healthy store, so it falls back to an
-  in-memory container instead and leaves the file alone. That fallback (also reachable in the
-  foreground) is a degraded store: `AppServices` builds no import service for it, because
-  importing would advance the Plaid cursors while the rows vanish with the process.
+- **Store safety** (`ModelContainerFactory`, `AppDataStack`): launch never deletes the store.
+  At launch iOS reports even a tap on the icon as `.background` until the scene connects, so a
+  launch can't tell a background refresh on a locked phone (where a healthy store may fail to
+  open) from a normal one. A store that fails to open at launch falls back to an in-memory
+  container and leaves the file alone. That fallback is a degraded store: `AppServices` builds
+  no import service for it, because importing would advance the Plaid cursors while the rows
+  vanish with the process. When the app becomes active, `AppDataStack.recoverStoreIfNeeded()`
+  opens the store again and, if it is still unreadable while protected data is available,
+  deletes and recreates it; it then rebuilds `AppServices` and the tabs on the real store. This
+  also recovers a process that iOS started for a background refresh and the user later opened.
 - **Manual device test** (cannot be automated). With the debugger attached and the app
   backgrounded, run `e -l objc -- (void)[[BGTaskScheduler sharedScheduler]
   _simulateLaunchForTaskWithIdentifier:@"com.johnpease.Reservoir.refresh"]`, then resume:
@@ -1561,8 +1572,8 @@ push, server or `BGProcessingTask`.
   2. with warnings on and a budget lowered so the next import crosses Hard to recover, the
      simulated launch posts the notification and opening the app afterwards does not post it
      again;
-  3. `_simulateExpirationForTaskWithIdentifier:` mid-import does not crash, the sync log shows
-     the cancellation, and the next simulated launch still works;
+  3. `_simulateExpirationForTaskWithIdentifier:` mid-import does not crash, the widget still
+     updates, the sync log shows the cancellation, and the next simulated launch still works;
   4. with warnings off, a simulated launch still imports and refreshes the widget, with no
      notification;
   5. overnight on the charger, the sync log shows at least one background run (best effort);
@@ -1570,10 +1581,11 @@ push, server or `BGProcessingTask`.
      simulated launch posts the connection alert once, tapping it opens Settings, and a second
      simulated launch does not repeat it; after relinking, a new break notifies again;
   7. the Settings footer wording with Background App Refresh on and off (iOS Settings >
-     General > Background App Refresh), and with Low Power Mode switched on from Control
-     Center while Settings is showing (the footer changes without leaving the screen);
-  8. on a background launch, `ModelContainerFactory.liveCanDiscardStore()` sees
-     `UIApplication.shared.applicationState == .background`.
+     General > Background App Refresh; the footer updates on returning to Settings), and with
+     Low Power Mode switched on from Control Center while Settings is showing (the footer
+     changes without leaving the screen);
+  8. with two banks linked and one already broken, breaking the second while the app is open
+     (Plaid sandbox reset login) and then a simulated launch posts no alert for it.
 
 ## Testing
 
@@ -1606,7 +1618,9 @@ push, server or `BGProcessingTask`.
   VoiceOver (only the visible page and the two dots are read) and the foldable's three layouts are manual.
 - Background refresh (kqy): `BackgroundRefreshRunnerTests` cover every guard and ordering rule with fakes,
   `ModelContainerFactoryTests` a garbage store file (replaced when discarding is allowed, untouched
-  otherwise), `BackgroundRefreshSchedulingTests` the request and the Info.plist keys, and
+  otherwise), `AppDataStackTests` the launch-never-discards rule and the recovery when active,
+  `AppServicesConnectionAlertTests` the silent recording only while active,
+  `BackgroundRefreshSchedulingTests` the request and the Info.plist keys, and
   `ConnectionAlertTests` the planner, record and notifier (record written before delivery),
   `BackgroundRefreshFooterUITests` the Settings footer wordings (forced with
   `UITEST_BACKGROUND_REFRESH_STATUS=available|denied` and `UITEST_LOW_POWER_MODE=1|0`). Real background runs are manual (checklist under

@@ -1564,6 +1564,51 @@ final class TransactionImportServiceTests: XCTestCase {
         XCTAssertFalse(sut.needsAttention, "once every item is healthy again, the OR must clear too.")
     }
 
+    /// reservoir-kqy: a second bank breaking while one is already broken leaves
+    /// `needsAttention` true, but is still a change the connection alerts must hear about.
+    func testNeedsAttentionChange_firesForASecondBreakAndForARecovery() {
+        let linkedItemStore = StubLinkedItemStore(
+            initial: LinkedItem(itemID: "item-1", institutionName: "Bank One", linkedAt: .now, needsAttention: true)
+        )
+        linkedItemStore.save(LinkedItem(itemID: "item-2", institutionName: "Bank Two", linkedAt: .now))
+        let sut = makeSUT(linkedItemStore: linkedItemStore)
+        var changes = 0
+        sut.onNeedsAttentionChange = { changes += 1 }
+
+        sut.refreshNeedsAttention()
+        XCTAssertEqual(changes, 0, "an unchanged set must not fire")
+
+        linkedItemStore.setNeedsAttention(true, itemID: "item-2")
+        sut.refreshNeedsAttention()
+        XCTAssertEqual(sut.needsAttentionItemIDs, ["item-1", "item-2"])
+        XCTAssertEqual(changes, 1)
+
+        linkedItemStore.setNeedsAttention(false, itemID: "item-1")
+        sut.refreshNeedsAttention()
+        XCTAssertEqual(changes, 2)
+    }
+
+    /// reservoir-kqy: a background refresh must not start the post-link poll, which would
+    /// outlive its time budget and keep `isSyncActive` true.
+    func testRunImport_withoutDrain_leavesQueuedPostLinkItemsForTheNextRun() async {
+        ScriptedSyncURLProtocol.responses = [ready(), notReady()]
+        let recorder = SleepRecorder()
+        let sut = makeSUT(sleep: recorder.sleep)
+        let background = Task { await sut.runImport(trigger: "background", drainsQueuedPostLinkImports: false) }
+        await Task.yield()
+        await sut.runImportAfterLink(itemID: Self.defaultItemID)
+        await background.value
+        await sut.waitForQueuedPostLinkImports()
+
+        XCTAssertFalse(sut.isSyncActive)
+        XCTAssertTrue(recorder.durations.isEmpty, "the queued item was not polled")
+        XCTAssertEqual(ScriptedSyncURLProtocol.callCount, 1)
+
+        await sut.runImport()
+        await sut.waitForQueuedPostLinkImports()
+        XCTAssertFalse(recorder.durations.isEmpty, "the next ordinary run polls it")
+    }
+
     /// Code-review finding (reservoir-adq.6.5): `runImport()`'s no-access-token guard used
     /// to `return` before `refreshNeedsAttention()` ran. A Plaid environment switch clears
     /// both the Keychain token and the persisted linked item (`PlaidEnvironmentStore

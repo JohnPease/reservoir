@@ -7,10 +7,11 @@ import UIKit
 struct BudgetWarningsSection: View {
     @Environment(BudgetWarningSettings.self) private var settings
     @Environment(\.openURL) private var openURL
-    /// Whether iOS lets Reservoir refresh in the background (reservoir-kqy). Read when the
-    /// section is built, so a change made in iOS Settings shows the next time Settings
-    /// renders; a parameter so a test can force each wording.
-    private let backgroundRefreshStatus: UIBackgroundRefreshStatus
+    @Environment(\.scenePhase) private var scenePhase
+    /// Whether iOS lets Reservoir refresh in the background (reservoir-kqy). Kept current
+    /// while Settings is showing, since it is changed in iOS Settings and the user comes
+    /// straight back here.
+    @State private var backgroundRefreshStatus: UIBackgroundRefreshStatus
     /// Low Power Mode pauses background refresh. Kept current while Settings is showing, since
     /// it is usually switched from Control Center without leaving the app.
     @State private var isLowPowerMode: Bool
@@ -19,7 +20,7 @@ struct BudgetWarningsSection: View {
         backgroundRefreshStatus: UIBackgroundRefreshStatus = BudgetWarningsSection.currentBackgroundRefreshStatus,
         isLowPowerMode: Bool = BudgetWarningsSection.currentLowPowerMode
     ) {
-        self.backgroundRefreshStatus = backgroundRefreshStatus
+        _backgroundRefreshStatus = State(initialValue: backgroundRefreshStatus)
         _isLowPowerMode = State(initialValue: isLowPowerMode)
     }
 
@@ -80,6 +81,15 @@ struct BudgetWarningsSection: View {
         .onReceive(
             NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)
         ) { _ in
+            isLowPowerMode = Self.currentLowPowerMode
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)) { _ in
+            backgroundRefreshStatus = Self.currentBackgroundRefreshStatus
+        }
+        // Backstop for a change made while the app was suspended.
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            backgroundRefreshStatus = Self.currentBackgroundRefreshStatus
             isLowPowerMode = Self.currentLowPowerMode
         }
     }

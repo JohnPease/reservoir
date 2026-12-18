@@ -11,13 +11,14 @@ enum ModelContainerFactory {
         let isPersistent: Bool
     }
 
-    /// Whether it is safe to delete the on-disk store and start fresh. Never when the app was
-    /// launched in the background (a background refresh, reservoir-kqy): the device may be
-    /// locked, so an unreadable store may only mean protected data is not available yet.
-    /// Also false when the state can't be read, so the store is never deleted when unsure.
+    /// Whether it is safe to delete the on-disk store and start fresh. Only asked once the app
+    /// is active (`AppDataStack.recoverStoreIfNeeded`): at launch iOS reports even a normal
+    /// launch as background until the scene connects, so a launch can't tell a background
+    /// refresh (reservoir-kqy), where an unreadable store may only mean a locked device, from
+    /// a tap on the icon. Also false while protected data is unavailable.
     @MainActor
     static func liveCanDiscardStore() -> Bool {
-        UIApplication.shared.applicationState != .background && UIApplication.shared.isProtectedDataAvailable
+        UIApplication.shared.isProtectedDataAvailable
     }
 
     /// A corrupted on-disk store must not permanently lock the user out of a
@@ -28,7 +29,7 @@ enum ModelContainerFactory {
     @MainActor
     static func make(
         storeURL: URL = ModelConfiguration().url,
-        canDiscardStore: @MainActor () -> Bool = ModelContainerFactory.liveCanDiscardStore,
+        canDiscardStore: @MainActor () -> Bool,
         openStore: (Schema) throws -> ModelContainer = { schema in
             try ModelContainer(for: schema, migrationPlan: ReservoirMigrationPlan.self)
         }
