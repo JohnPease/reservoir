@@ -86,7 +86,7 @@ enum BudgetSummaryCalculator {
         var endingCarry: Decimal
     }
 
-    struct BudgetInsights: Codable, Equatable {
+    struct BudgetInsights: Equatable {
         var dayOfMonth: Int
         var daysInMonth: Int
         /// Set when the budget started mid-month, so the window is shorter than the month.
@@ -200,7 +200,14 @@ enum BudgetSummaryCalculator {
             monthName: BudgetRecoveryCalculator.monthName(today, calendar: calendar)
         )
 
-        let recovery = includeRecovery ? BudgetRecoveryCalculator.result(
+        // Recovery looks back over the whole history (and past today); the month droplet only needs
+        // the window's days up to today, which are a slice of the same buckets, so a recovery
+        // pass buckets once and the plain path buckets just `counted`.
+        let historyByDay = includeRecovery ? BudgetCalculator.countedSpendByDay(transactions, for: budget, calendar: calendar) : nil
+        let monthSpendByDay = historyByDay.map { $0.filter { $0.key >= windowStart && $0.key < tomorrow } }
+            ?? BudgetCalculator.countedSpendByDay(counted: counted, calendar: calendar)
+
+        let recovery = historyByDay.map { spentByDay in BudgetRecoveryCalculator.result(
             BudgetRecoveryCalculator.Input(
                 monthlyAmount: budget.monthlyAmount,
                 monthBoundary: boundary,
@@ -212,11 +219,11 @@ enum BudgetSummaryCalculator {
                 projectedDelta: projection?.projectedDelta,
                 dayOfMonth: dayOfMonth,
                 daysInMonth: daysInMonth,
-                spentByDay: BudgetCalculator.countedSpendByDay(transactions, for: budget, calendar: calendar),
+                spentByDay: spentByDay,
                 budgetStartDay: calendar.startOfDay(for: budget.startDate)
             ),
             calendar: calendar
-        ) : nil
+        ) }
 
         let breakdown = breakdown(
             budget: budget,
@@ -246,7 +253,7 @@ enum BudgetSummaryCalculator {
                 carryIn: carryIn,
                 trackingSince: trackingSince,
                 monthName: BudgetRecoveryCalculator.monthName(today, calendar: calendar),
-                spentByDay: BudgetCalculator.countedSpendByDay(counted: counted, calendar: calendar),
+                spentByDay: monthSpendByDay,
                 calendar: calendar
             )
         )
@@ -508,11 +515,16 @@ enum BudgetSummaryCalculator {
 
     /// en_US date copy in `calendar`'s zone, so copy and tests don't vary by device locale.
     static func formatted(_ date: Date, _ pattern: String, calendar: Calendar) -> String {
+        dateFormatter(pattern, calendar: calendar).string(from: date)
+    }
+
+    /// The en_US formatter `formatted` uses, for callers formatting many dates in one pass.
+    static func dateFormatter(_ pattern: String, calendar: Calendar) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = pattern
-        return formatter.string(from: date)
+        return formatter
     }
 }
