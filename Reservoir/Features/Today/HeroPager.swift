@@ -41,12 +41,13 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
                     month()
                         .containerRelativeFrame(.horizontal)
                         .environment(\.waterIsActive, page == .month)
-                        .id(HeroPage.month)
-                        .accessibilityHidden(page != .month)
+                        // Inside `.id`: wrapped outside it, the scroll position stops following the swipe.
                         .modifier(SwipeProgressReader(space: Self.scrollSpace) { newValue in
                             swipeProgress = newValue
                             progress?.wrappedValue = newValue
                         })
+                        .id(HeroPage.month)
+                        .accessibilityHidden(page != .month)
                 }
                 .scrollTargetLayout()
             }
