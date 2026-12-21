@@ -118,6 +118,23 @@ final class BudgetUITests: XCTestCase {
         XCTAssertTrue(app.buttons["budget.strip.fullScreen"].waitForExistence(timeout: 5))
     }
 
+    func testMonthStripCaptionsTheDayTheBudgetWasSpent() {
+        let app = launchedApp(scenario: "budgetPointOfNoReturn", seedAccount: true)
+        app.tabBars.buttons["Plans"].tap()
+        XCTAssertTrue(app.otherElements["budget.strip"].waitForExistence(timeout: 5))
+        let caption = app.staticTexts["budget.strip.overBudget"]
+        XCTAssertTrue(caption.exists)
+        XCTAssertTrue(caption.label.hasPrefix("Budget spent on"), caption.label)
+        XCTAssertTrue(caption.label.contains("over so far"), caption.label)
+    }
+
+    func testMonthStripHasNoOverBudgetCaptionWhenWithinBudget() {
+        let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
+        app.tabBars.buttons["Plans"].tap()
+        XCTAssertTrue(app.otherElements["budget.strip"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["budget.strip.overBudget"].exists)
+    }
+
     func testMonthStripWeekSwitchKeepsTheCardAndPagingStopsAtTheBudgetStart() {
         let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
         app.tabBars.buttons["Plans"].tap()
