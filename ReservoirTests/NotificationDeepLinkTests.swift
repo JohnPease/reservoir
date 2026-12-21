@@ -37,3 +37,20 @@ final class NotificationDeepLinkTests: XCTestCase {
         XCTAssertEqual(UserNotificationCenterClient.deepLinkUserInfoKey, "deepLink")
     }
 }
+
+@MainActor
+final class SettingsDeepLinkTests: XCTestCase {
+    func testSettingsLinkIsRecognisedAndTodayIsNot() {
+        XCTAssertTrue(AppDeepLink.isSettings(AppDeepLink.settingsURL))
+        XCTAssertFalse(AppDeepLink.isSettings(WidgetDeepLink.todayURL))
+        XCTAssertFalse(WidgetDeepLink.isToday(AppDeepLink.settingsURL))
+    }
+
+    func testSettingsLinkSurvivesTheNotificationUserInfoAndRouter() {
+        let url = NotificationDeepLink.url(from: ["deepLink": AppDeepLink.settingsURL.absoluteString])
+        XCTAssertEqual(url, AppDeepLink.settingsURL)
+        let router = DeepLinkRouter()
+        router.route(url)
+        XCTAssertEqual(router.consume(), AppDeepLink.settingsURL)
+    }
+}

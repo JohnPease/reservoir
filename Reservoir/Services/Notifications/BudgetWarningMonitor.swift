@@ -4,7 +4,7 @@ import SwiftData
 /// Turns "something the budget depends on may have changed" into a budget warning evaluation
 /// (reservoir-nka.3): debounced (a burst of saves from an import becomes one evaluation),
 /// held back while a sync is running (a half-imported month would warn wrongly) and re-run
-/// when the app tells it the sync ended. Does nothing at all while the toggle is off. Foreground only; `RootTabView` owns the triggers.
+/// when the app tells it the sync ended. Does nothing at all while the toggle is off. `RootTabView` owns the foreground triggers; a background refresh (reservoir-kqy) calls `evaluateNow` once its import has finished.
 @MainActor
 final class BudgetWarningMonitor {
     private let notifier: BudgetWarningEvaluating

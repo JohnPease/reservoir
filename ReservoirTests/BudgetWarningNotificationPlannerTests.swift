@@ -41,7 +41,7 @@ final class BudgetWarningNotificationPlannerTests: XCTestCase {
         BudgetWarningNotificationRecord(month: month, level: level)
     }
 
-    private func notification(_ decision: Planner.Decision) -> (BudgetWarningNotificationRecord, BudgetWarningNotificationContent)? {
+    private func notification(_ decision: Planner.Decision) -> (BudgetWarningNotificationRecord, NotificationContent)? {
         if case let .notify(record, content) = decision { return (record, content) }
         return nil
     }

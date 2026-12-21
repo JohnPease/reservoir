@@ -203,7 +203,18 @@ final class TransactionImportService {
     /// demand via `refreshNeedsAttention()` — `SettingsView` calls that right after a
     /// successful relink or unlink so the Today-screen badge (bound to this property)
     /// clears immediately rather than waiting for the next import.
-    private(set) var needsAttention: Bool
+    var needsAttention: Bool { !needsAttentionItemIDs.isEmpty }
+    /// The linked items flagged `needsAttention`, mirrored from `linkedItemStore`. A set
+    /// rather than a flag so a second bank breaking while one is already broken is still a
+    /// change (reservoir-kqy).
+    private(set) var needsAttentionItemIDs: Set<String> {
+        didSet {
+            if needsAttentionItemIDs != oldValue { onNeedsAttentionChange?() }
+        }
+    }
+    /// Called on the main actor whenever `needsAttentionItemIDs` changes: a break found, or
+    /// fixed by a relink or unlink. `AppServices` uses it for bank connection alerts.
+    var onNeedsAttentionChange: (@MainActor () -> Void)?
     /// The raw underlying error behind `presentedError`, kept alongside the coarse
     /// category (rather than discarded at classification time) so the UI can offer an
     /// optional "technical details" reveal for a technically-inclined user, without
@@ -301,7 +312,7 @@ final class TransactionImportService {
         // OR across every linked item (reservoir-loc.2) — see the property's doc comment
         // for why a single-item `.first?.needsAttention` read would silently mask a
         // non-first item's login-required state once more than one item is linked.
-        self.needsAttention = linkedItemStore.loadAll().contains { $0.needsAttention }
+        self.needsAttentionItemIDs = Self.needsAttentionItemIDs(in: linkedItemStore)
         hydrateMergeQueue()
         refreshAccountBackfillStatus()
     }
@@ -378,7 +389,11 @@ final class TransactionImportService {
     /// doc comment for why this exists alongside the automatic sync at the start of every
     /// `runImport()`.
     func refreshNeedsAttention() {
-        needsAttention = linkedItemStore.loadAll().contains { $0.needsAttention }
+        needsAttentionItemIDs = Self.needsAttentionItemIDs(in: linkedItemStore)
+    }
+
+    private static func needsAttentionItemIDs(in store: LinkedItemStoring) -> Set<String> {
+        Set(store.loadAll().filter(\.needsAttention).map(\.itemID))
     }
 
     // MARK: - Import
@@ -456,7 +471,9 @@ final class TransactionImportService {
     /// that item's turn comes, so a poll that starts mid-run is respected). It never polls
     /// on NOT_READY and never runs the queued post-link items inline — if any are waiting
     /// it hands them to a detached task when it finishes, so a refresh returns promptly.
-    func runImport(trigger: String = "refresh") async {
+    /// A background refresh passes `drainsQueuedPostLinkImports: false`: the poll would
+    /// outlive its time budget, so the queued items wait for the next foreground run.
+    func runImport(trigger: String = "refresh", drainsQueuedPostLinkImports: Bool = true) async {
         guard !isImporting else {
             syncLog.append("run skipped trigger=\(trigger): another sync is already running")
             return
@@ -464,7 +481,7 @@ final class TransactionImportService {
         isImporting = true
         defer { isImporting = false }
         await performImport(onlyItemID: nil, pollsUntilReady: false, trigger: trigger)
-        startQueuedPostLinkDrainIfNeeded()
+        if drainsQueuedPostLinkImports { startQueuedPostLinkDrainIfNeeded() }
     }
 
     /// Read-only diagnostic (reservoir-kuc): pulls every linked item's full `/transactions/sync`
@@ -736,8 +753,8 @@ final class TransactionImportService {
                             let category = PlaidErrorClassifier.classify(.itemError(errorType: apiError.errorType, errorCode: apiError.errorCode))
                             presentedError = category
                             if category == .itemLoginRequired {
-                                needsAttention = true
                                 linkedItemStore.setNeedsAttention(true, itemID: itemID)
+                                refreshNeedsAttention()
                                 // The flipped item no longer gates the budget.
                                 refreshAccountBackfillStatus()
                             }

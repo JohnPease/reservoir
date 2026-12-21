@@ -46,6 +46,12 @@ targets:
         PlaidProductionSecret: "$(PLAID_PRODUCTION_SECRET)"
         LSApplicationQueriesSchemes:
           - "plaidlink"
+        # Background app refresh (reservoir-kqy): the BGAppRefreshTask identifier must match
+        # BackgroundRefresh.taskIdentifier.
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.johnpease.Reservoir.refresh
         # reservoir://today, opened by the home screen widget (RootTabView.onOpenURL).
         CFBundleURLTypes:
           - CFBundleURLName: com.johnpease.Reservoir

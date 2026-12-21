@@ -2,10 +2,21 @@ import Foundation
 import SwiftData
 import WidgetKit
 
-/// What `RootTabView` talks to: "something the widget shows may have changed".
+/// What `RootTabView` and the background refresh talk to: "something the widget shows may
+/// have changed".
 @MainActor
 protocol WidgetSnapshotPublishing: AnyObject {
+    /// Debounced; for the foreground, where a burst of saves should become one build.
     func requestRefresh(modelContext: ModelContext, isAccountBackfillComplete: Bool)
+    /// Builds and publishes immediately. A background run awaits this inline: it would end
+    /// before a debounce fired.
+    func refreshNow(modelContext: ModelContext, isAccountBackfillComplete: Bool, now: Date)
+}
+
+extension WidgetSnapshotPublishing {
+    func refreshNow(modelContext: ModelContext, isAccountBackfillComplete: Bool) {
+        refreshNow(modelContext: modelContext, isAccountBackfillComplete: isAccountBackfillComplete, now: .now)
+    }
 }
 
 /// Used under XCUITest scenarios and unit tests, where writing to the real App Group and
@@ -13,6 +24,7 @@ protocol WidgetSnapshotPublishing: AnyObject {
 @MainActor
 final class NoOpWidgetSnapshotPublisher: WidgetSnapshotPublishing {
     func requestRefresh(modelContext: ModelContext, isAccountBackfillComplete: Bool) {}
+    func refreshNow(modelContext: ModelContext, isAccountBackfillComplete: Bool, now: Date) {}
 }
 
 /// Rebuilds the widget snapshot from the live store and hands it to the widget: debounced
@@ -58,7 +70,7 @@ final class WidgetSnapshotPublisher: WidgetSnapshotPublishing {
         }
     }
 
-    func refreshNow(modelContext: ModelContext, isAccountBackfillComplete: Bool, now: Date = .now) {
+    func refreshNow(modelContext: ModelContext, isAccountBackfillComplete: Bool, now: Date) {
         guard let live = LiveStoreSnapshot.fetch(from: modelContext) else { return }
         let snapshot = WidgetSnapshotBuilder.make(
             goals: live.goals,

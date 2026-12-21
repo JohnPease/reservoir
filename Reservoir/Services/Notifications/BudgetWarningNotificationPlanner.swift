@@ -39,13 +39,13 @@ enum NotificationAuthorization: Equatable {
     }
 }
 
-/// What gets posted. Deliberately generic (no amounts, no dates): a notification can show on a
-/// locked screen.
-struct BudgetWarningNotificationContent: Equatable {
+/// What gets posted. Budget warnings are deliberately generic (no amounts, no dates) because a
+/// notification can show on a locked screen; connection alerts name only the bank.
+struct NotificationContent: Equatable {
     var title: String
     var body: String
-    /// One per month, so a later level replaces the earlier banner and Notification Center
-    /// keeps a single entry.
+    /// Reusing an identifier replaces the earlier banner, so Notification Center keeps a single
+    /// entry (one per month for budget warnings, one per bank for connection alerts).
     var identifier: String
     var threadIdentifier: String
     var deepLink: URL
@@ -75,7 +75,7 @@ enum BudgetWarningNotificationPlanner {
         case nothing
         case clearRecord
         case saveRecord(BudgetWarningNotificationRecord)
-        case notify(BudgetWarningNotificationRecord, BudgetWarningNotificationContent)
+        case notify(BudgetWarningNotificationRecord, NotificationContent)
     }
 
     /// First matching rule wins:
@@ -119,9 +119,9 @@ enum BudgetWarningNotificationPlanner {
     }
 
     /// `nil` below `minimumNotifiedLevel`.
-    static func content(for level: BudgetWarningLevel, month: BudgetWarningMonth) -> BudgetWarningNotificationContent? {
+    static func content(for level: BudgetWarningLevel, month: BudgetWarningMonth) -> NotificationContent? {
         guard level >= minimumNotifiedLevel, let status = BudgetRecoveryCalculator.status(level) else { return nil }
-        return BudgetWarningNotificationContent(
+        return NotificationContent(
             title: "\(status) this month",
             body: body,
             identifier: "budget-warning.\(month.key)",

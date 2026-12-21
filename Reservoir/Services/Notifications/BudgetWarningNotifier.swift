@@ -15,8 +15,9 @@ protocol BudgetWarningEvaluating: AnyObject {
 }
 
 /// The single UI-free entry point for budget warning notifications (reservoir-nka.3):
-/// evaluate, de-duplicate and post, and the only code that touches the notified record. A
-/// future background refresh (reservoir-kqy) can call `evaluate` with no view in the picture.
+/// evaluate, de-duplicate and post, and the only code that touches the notified record. The
+/// foreground triggers and the background refresh (reservoir-kqy) both reach it through
+/// `BudgetWarningMonitor`, so a level posted in the background is not posted again on open.
 ///
 /// At-most-once: `evaluate` suspends only to read the permission status. Everything after it
 /// (load record, decide, write record, deliver) runs synchronously on the main actor, and the
@@ -73,7 +74,7 @@ final class BudgetWarningNotifier: BudgetWarningEvaluating {
         store.clearRecord()
     }
 
-    /// The wired-up pieces `RootTabView` needs.
+    /// The wired-up pieces `BudgetWarningServices` needs.
     struct Services {
         var notifier: BudgetWarningNotifier
         var authorizer: NotificationAuthorizing
@@ -87,16 +88,7 @@ final class BudgetWarningNotifier: BudgetWarningEvaluating {
         calendar: Calendar = .autoupdatingCurrent
     ) -> Services {
         let store = BudgetWarningNotificationStore()
-        let authorizer: NotificationAuthorizing
-        let scheduler: NotificationScheduling
-        if TestProcessGate.isTestProcess(environment: environment) {
-            authorizer = StubNotificationAuthorizer(environment: environment)
-            scheduler = NoOpNotificationScheduler()
-        } else {
-            let client = UserNotificationCenterClient()
-            authorizer = client
-            scheduler = client
-        }
+        let (authorizer, scheduler) = NotificationCenterServices.makeDefault(environment: environment)
         let notifier = BudgetWarningNotifier(store: store, authorizer: authorizer, scheduler: scheduler, calendar: calendar)
         return Services(notifier: notifier, authorizer: authorizer, store: store)
     }
