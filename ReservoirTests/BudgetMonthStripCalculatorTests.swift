@@ -160,4 +160,132 @@ final class BudgetMonthStripCalculatorTests: XCTestCase {
         let hero = try XCTUnwrap(BudgetCalculator.summary(budget: b, allTransactions: rows, referenceDate: now, calendar: sp))
         XCTAssertEqual(result.carryNow, hero.carriedForward)
     }
+
+    // MARK: - Over budget (reservoir-nka.4)
+
+    func testUnderBudgetHasNoOverBudgetDay() throws {
+        let b = budget(start: date(2026, 10, 1))
+        let rows = [spend(500, on: date(2026, 10, 2))]
+        XCTAssertNil(try XCTUnwrap(strip(b, rows, month: date(2026, 10, 1), now: date(2026, 10, 5))).overBudget)
+    }
+
+    func testOverBudgetIsTheDayTheMonthToDateSpendCrossedWhatTheMonthHad() throws {
+        // $3,100 available in October; 3,000 through the 2nd, then 150 on the 4th goes 50 past it.
+        let b = budget(start: date(2026, 10, 1))
+        let rows = [spend(3000, on: date(2026, 10, 2)), spend(150, on: date(2026, 10, 4))]
+        let result = try XCTUnwrap(strip(b, rows, month: date(2026, 10, 1), now: date(2026, 10, 5)))
+        XCTAssertEqual(result.overBudget, .init(date: calendar.startOfDay(for: date(2026, 10, 4)), overBy: 50))
+    }
+
+    func testOverBudgetNeedsAtLeastOneDollar() throws {
+        let b = budget(start: date(2026, 10, 1))
+        let now = date(2026, 10, 5)
+        let almost = [spend(Decimal(string: "3100.99")!, on: date(2026, 10, 2))]
+        XCTAssertNil(try XCTUnwrap(strip(b, almost, month: now, now: now)).overBudget)
+        let exactly = [spend(3101, on: date(2026, 10, 2))]
+        let result = try XCTUnwrap(strip(b, exactly, month: now, now: now))
+        XCTAssertEqual(result.overBudget?.overBy, 1)
+    }
+
+    func testCarriedSurplusPushesTheCrossingLaterAndDebtPullsItEarlier() throws {
+        // September base is 310, October 300 ($9,300 a month); spending 9,000 or 9,600 in September
+        // carries +300 or -300 into October.
+        let spendOct = { (self: BudgetMonthStripCalculatorTests) in
+            [self.spend(9500, on: self.date(2026, 10, 2)), self.spend(150, on: self.date(2026, 10, 3))]
+        }
+        let now = date(2026, 10, 5)
+
+        let surplus = budget(start: date(2026, 9, 1), amount: 9300)
+        let surplusRows = [spend(9000, on: date(2026, 9, 15))] + spendOct(self)
+        let later = try XCTUnwrap(strip(surplus, surplusRows, month: now, now: now)).overBudget
+        XCTAssertEqual(later, .init(date: calendar.startOfDay(for: date(2026, 10, 3)), overBy: 50))
+
+        let debt = budget(start: date(2026, 9, 1), amount: 9300)
+        let debtRows = [spend(9600, on: date(2026, 9, 15))] + spendOct(self)
+        let earlier = try XCTUnwrap(strip(debt, debtRows, month: now, now: now)).overBudget
+        XCTAssertEqual(earlier, .init(date: calendar.startOfDay(for: date(2026, 10, 2)), overBy: 650))
+    }
+
+    func testStartFreshIgnoresLastMonthsCarry() throws {
+        let b = budget(start: date(2026, 9, 1), carries: false, amount: 9300)
+        let rows = [spend(9000, on: date(2026, 9, 15)), spend(9500, on: date(2026, 10, 2)), spend(150, on: date(2026, 10, 3))]
+        let now = date(2026, 10, 5)
+        let result = try XCTUnwrap(strip(b, rows, month: now, now: now))
+        XCTAssertEqual(result.overBudget, .init(date: calendar.startOfDay(for: date(2026, 10, 2)), overBy: 350))
+    }
+
+    func testRefundBackUnderBudgetClearsIt() throws {
+        let b = budget(start: date(2026, 10, 1))
+        let rows = [spend(3200, on: date(2026, 10, 2)), spend(-200, on: date(2026, 10, 4))]
+        XCTAssertNil(try XCTUnwrap(strip(b, rows, month: date(2026, 10, 1), now: date(2026, 10, 5))).overBudget)
+    }
+
+    func testReCrossingAfterARefundMovesItToTheLaterDay() throws {
+        let b = budget(start: date(2026, 10, 1))
+        let rows = [
+            spend(3200, on: date(2026, 10, 2)), spend(-200, on: date(2026, 10, 3)), spend(150, on: date(2026, 10, 4)),
+        ]
+        let result = try XCTUnwrap(strip(b, rows, month: date(2026, 10, 1), now: date(2026, 10, 5)))
+        XCTAssertEqual(result.overBudget, .init(date: calendar.startOfDay(for: date(2026, 10, 4)), overBy: 50))
+    }
+
+    func testPastMonthKeepsItsCrossingDayAndReportsTheOverageAtMonthEnd() throws {
+        let b = budget(start: date(2026, 9, 1), amount: 9300)
+        let rows = [spend(9400, on: date(2026, 9, 10)), spend(50, on: date(2026, 9, 20))]
+        let result = try XCTUnwrap(strip(b, rows, month: date(2026, 9, 1), now: date(2026, 10, 5)))
+        XCTAssertEqual(result.overBudget, .init(date: calendar.startOfDay(for: date(2026, 9, 10)), overBy: 150))
+    }
+
+    func testMidMonthStartMeasuresAgainstThePartialWindow() throws {
+        // Oct 21-31 is 11 days of $100: 1,100 available.
+        let b = budget(start: date(2026, 10, 21))
+        let rows = [spend(5000, on: date(2026, 10, 10)), spend(1150, on: date(2026, 10, 22))]
+        let result = try XCTUnwrap(strip(b, rows, month: date(2026, 10, 1), now: date(2026, 10, 25)))
+        XCTAssertEqual(result.overBudget, .init(date: calendar.startOfDay(for: date(2026, 10, 22)), overBy: 50))
+    }
+
+    func testFutureDaysNeverCountTowardOverBudget() throws {
+        let b = budget(start: date(2026, 10, 1))
+        let rows = [spend(5000, on: date(2026, 10, 20))]
+        XCTAssertNil(try XCTUnwrap(strip(b, rows, month: date(2026, 10, 1), now: date(2026, 10, 5))).overBudget)
+    }
+
+    // MARK: - Consistency with the Today banner's level 3
+
+    func testOverBudgetMatchesTheBannersPointOfNoReturn() throws {
+        struct Scenario {
+            var start: (Int, Int, Int)
+            var carries: Bool
+            var spends: [(Decimal, Int, Int)]
+            var now: (Int, Int)
+        }
+        let scenarios = [
+            Scenario(start: (2026, 10, 1), carries: true, spends: [(3000, 10, 2)], now: (10, 5)),
+            Scenario(start: (2026, 10, 1), carries: true, spends: [(3000, 10, 2), (150, 10, 4)], now: (10, 5)),
+            Scenario(start: (2026, 10, 1), carries: true, spends: [(3100, 10, 5)], now: (10, 5)),
+            Scenario(start: (2026, 10, 1), carries: true, spends: [(3101, 10, 5)], now: (10, 5)),
+            Scenario(start: (2026, 9, 1), carries: true, spends: [(9000, 9, 15), (9550, 10, 3)], now: (10, 5)),
+            Scenario(start: (2026, 9, 1), carries: true, spends: [(9600, 9, 15), (9100, 10, 1)], now: (10, 5)),
+            Scenario(start: (2026, 9, 1), carries: false, spends: [(9000, 9, 15), (9350, 10, 3)], now: (10, 5)),
+            Scenario(start: (2026, 9, 1), carries: false, spends: [(9600, 9, 15), (100, 10, 3)], now: (10, 5)),
+            Scenario(start: (2026, 10, 21), carries: true, spends: [(1150, 10, 22)], now: (10, 25)),
+            Scenario(start: (2026, 10, 1), carries: true, spends: [(3200, 10, 2), (-200, 10, 3)], now: (10, 5)),
+        ]
+        for scenario in scenarios {
+            let b = budget(
+                start: date(scenario.start.0, scenario.start.1, scenario.start.2),
+                carries: scenario.carries, amount: scenario.start.1 == 9 ? 9300 : 3100
+            )
+            let rows = scenario.spends.map { spend($0.0, on: date(2026, $0.1, $0.2)) }
+            let now = date(2026, scenario.now.0, scenario.now.1)
+            let stripResult = try XCTUnwrap(strip(b, rows, month: now, now: now))
+            let insights = try XCTUnwrap(BudgetSummaryCalculator.insights(
+                budget: b, transactions: rows, isAccountBackfillComplete: true, referenceDate: now,
+                linkedAccounts: [], linkedItems: [], includeRecovery: true, calendar: calendar
+            ))
+            let warning = try XCTUnwrap(insights.recovery).warning
+            XCTAssertEqual(stripResult.overBudget != nil, warning.level == .pointOfNoReturn, "\(scenario)")
+            XCTAssertEqual(stripResult.overBudget?.overBy, warning.overBy, "\(scenario)")
+        }
+    }
 }
