@@ -59,6 +59,24 @@ final class BudgetUITests: XCTestCase {
         XCTAssertTrue(daily.waitForExistence(timeout: 5))
     }
 
+    /// The stat rows crossfade with the swipe; each must be the one on screen for its page (reservoir-057).
+    func testStatRowsFollowThePager() {
+        let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
+        let pager = app.descendants(matching: .any).matching(identifier: "today.heroPager").firstMatch
+        let todayStats = app.descendants(matching: .any)["today.budgetHero.stats"]
+        let monthStats = app.descendants(matching: .any)["today.monthHero.stats"]
+        XCTAssertTrue(todayStats.waitForExistence(timeout: 5))
+        XCTAssertFalse(monthStats.exists, "the month row is hidden on the daily page")
+
+        pager.swipeLeft()
+        XCTAssertTrue(monthStats.waitForExistence(timeout: 5))
+        XCTAssertFalse(todayStats.exists, "the daily row is hidden on the month page")
+
+        pager.swipeRight()
+        XCTAssertTrue(todayStats.waitForExistence(timeout: 5))
+        XCTAssertFalse(monthStats.exists)
+    }
+
     /// The system page control pages by tapping either side of the current dot.
     private func tapPageDot(_ app: XCUIApplication, page: Int) {
         let dots = app.pageIndicators["today.heroPager.dots"]

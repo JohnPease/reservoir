@@ -14,19 +14,27 @@ struct BudgetHeroCardView: View {
     var page: Binding<HeroPage>?
     var onChooseAccounts: () -> Void = {}
 
+    /// How far the hero pager has swiped to the month page, 0...1 (the stat rows crossfade with it).
+    @State private var pagerProgress = 0.0
+
     var body: some View {
         if state == .active, let summary {
             VStack(spacing: 24) {
                 if let page, let insights {
-                    HeroPager(page: page) {
+                    HeroPager(page: page, progress: $pagerProgress) {
                         DropletHeroView(summary: summary, title: Self.title)
                     } month: {
                         MonthDropletHeroView(month: insights.month)
                     }
-                    if page.wrappedValue == .today {
+                    // Both rows stay in the tree and trade opacity as the pager moves, so the stats
+                    // follow the finger; only the row showing is read by VoiceOver.
+                    ZStack(alignment: .top) {
                         TwoStatRow(summary: summary, identifier: HeroIdentifiers.budget.stats)
-                    } else {
+                            .opacity(1 - pagerProgress)
+                            .accessibilityHidden(pagerProgress >= 0.5)
                         MonthStatRow(month: insights.month)
+                            .opacity(pagerProgress)
+                            .accessibilityHidden(pagerProgress < 0.5)
                     }
                 } else {
                     DropletHeroView(summary: summary, title: Self.title)
