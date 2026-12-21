@@ -28,7 +28,8 @@ struct WaterMotionModel: Equatable {
     private(set) var ripple = 0.0
 
     /// The surface angle gravity asks for: the phone's real tilt past a small dead zone, exaggerated
-    /// by `gain`. `gravity` is Core Motion's device-frame gravity (x right, y up the portrait
+    /// by `gain`, turned the other way so the surface stays (more than) level as the phone leans and
+    /// the water pools on the low side. `gravity` is Core Motion's device-frame gravity (x right, y up the portrait
     /// device, in g) and `userAcceleration` the push of the hand, so a quick shove sideways tips
     /// the water the way it would in a real glass.
     static func targetAngle(
@@ -44,7 +45,7 @@ struct WaterMotionModel: Equatable {
         // the tilt fades out below 0.3 g rather than jittering.
         let weight = min(inPlane / 0.3, 1)
         let beyondDeadZone = max(abs(tilt) - deadZone, 0) * (tilt < 0 ? -1 : 1)
-        let scaled = beyondDeadZone * gain * weight
+        let scaled = -beyondDeadZone * gain * weight
         return min(max(scaled, -maxAngle), maxAngle)
     }
 

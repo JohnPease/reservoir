@@ -10,17 +10,18 @@ final class WaterMotionModelTests: XCTestCase {
         XCTAssertEqual(target(0, -1), 0, accuracy: 1e-9)
     }
 
-    func testTiltingRightTipsTheSurfaceClockwise() {
+    func testTiltingRightTipsTheSurfaceCounterclockwiseSoTheWaterPoolsOnTheLowSide() {
         // 30 degrees of real tilt: the dead zone comes off, the rest is exaggerated by the gain.
+        // Right edge down: the surface turns against the phone, higher on the right of the screen.
         let thirty = 30.0 * .pi / 180
         let expected = (thirty - WaterMotionModel.deadZone) * WaterMotionModel.gain
-        XCTAssertEqual(target(sin(thirty), -cos(thirty)), expected, accuracy: 1e-6)
-        XCTAssertEqual(target(-sin(thirty), -cos(thirty)), -expected, accuracy: 1e-6)
+        XCTAssertEqual(target(sin(thirty), -cos(thirty)), -expected, accuracy: 1e-6)
+        XCTAssertEqual(target(-sin(thirty), -cos(thirty)), expected, accuracy: 1e-6)
     }
 
     func testAngleIsClampedBeforeTheWaterLeavesTheDrop() {
-        XCTAssertEqual(target(1, 0), WaterMotionModel.maxAngle)
-        XCTAssertEqual(target(-1, 0.2), -WaterMotionModel.maxAngle)
+        XCTAssertEqual(target(1, 0), -WaterMotionModel.maxAngle)
+        XCTAssertEqual(target(-1, 0.2), WaterMotionModel.maxAngle)
     }
 
     func testTiltFadesOutAsThePhoneGoesFlat() {
@@ -60,8 +61,9 @@ final class WaterMotionModelTests: XCTestCase {
     }
 
     func testAShoveSidewaysTipsTheWater() {
+        // Pushed left, the water lags and piles up on the right, as tilting right does.
         let pushed = WaterMotionModel.targetAngle(gravity: (0, -1), userAcceleration: (-0.3, 0), orientation: .portrait)
-        XCTAssertGreaterThan(pushed, 0)
+        XCTAssertLessThan(pushed, 0)
     }
 
     func testSpringSettlesOnTheTargetAfterOvershooting() {
