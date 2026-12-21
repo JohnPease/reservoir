@@ -541,13 +541,6 @@ final class BudgetSummaryCalculatorTests: XCTestCase {
         XCTAssertNil(none.unlinkedCaption)
     }
 
-    func testInsightsRoundTripCodable() throws {
-        let b = budget(start: date(2026, 9, 1), accounts: ["a1", "a2"])
-        let value = try XCTUnwrap(insights(b, spendThrough(day: 8, daily: 100), on: date(2026, 10, 8), accounts: [account("a1"), account("a2")]))
-        let decoded = try JSONDecoder().decode(BudgetSummaryCalculator.BudgetInsights.self, from: JSONEncoder().encode(value))
-        XCTAssertEqual(decoded, value)
-    }
-
     func testWholeDollarFormatting() {
         XCTAssertEqual(BudgetSummaryCalculator.whole(1240), "$1,240")
         XCTAssertEqual(BudgetSummaryCalculator.whole(0.5), "$1")

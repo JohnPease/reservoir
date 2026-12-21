@@ -12,15 +12,14 @@ struct MonthDropletHeroView: View {
                 .font(.headline)
                 .foregroundStyle(Color("ReservoirTextPrimary"))
             DropletGaugeView(
-                displayFill: month.displayFill,
                 isOver: month.isOver,
                 fill: month.fill,
-                amount: month.left,
+                amount: month.displayAmount,
                 caption: month.isOver ? "over this month" : "left this month",
                 markerFill: month.showsPace ? month.paceFill : nil,
                 amountIdentifier: "today.monthHero.amount"
             )
-            Text(MonthDropletCalculator.subtext(month, calendar: .current))
+            Text(month.subtext)
                 .font(.subheadline)
                 .foregroundStyle(Color("ReservoirTextSecondary"))
                 .multilineTextAlignment(.center)
@@ -38,7 +37,7 @@ struct MonthStatRow: View {
     var body: some View {
         HStack(spacing: 16) {
             StatCard(title: "Spent this month", amount: month.spent, isOverLimit: false)
-            StatCard(title: "Left this month", amount: month.left, isOverLimit: month.isOver)
+            StatCard(title: "Left this month", amount: month.displayAmount, isOverLimit: month.isOver)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("today.monthHero.stats")

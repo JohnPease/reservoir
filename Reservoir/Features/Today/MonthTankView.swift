@@ -29,7 +29,7 @@ struct MonthTankView: View {
                     Text(month.isOver ? "Over this month" : "Left this month")
                         .font(.caption)
                         .foregroundStyle(month.isOver ? Color("ReservoirDeficit") : Color("ReservoirTextSecondary"))
-                    Text(abs(month.left), format: .currency(code: "USD"))
+                    Text(abs(month.displayAmount), format: .currency(code: "USD"))
                         .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(month.isOver ? Color("ReservoirDeficit") : Color("ReservoirTextPrimary"))
                         .minimumScaleFactor(0.6)
@@ -40,7 +40,7 @@ struct MonthTankView: View {
                         .foregroundStyle(Color("ReservoirTextSecondary"))
                 }
             }
-            Text(MonthDropletCalculator.subtext(month, calendar: .current))
+            Text(month.subtext)
                 .font(.subheadline)
                 .foregroundStyle(Color("ReservoirTextSecondary"))
             DropStepsList(

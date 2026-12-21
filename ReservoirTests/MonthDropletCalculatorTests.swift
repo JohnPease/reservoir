@@ -54,17 +54,15 @@ final class MonthDropletCalculatorTests: XCTestCase {
         }
     }
 
-    func testOverMonthUsesDeficitFloor() {
+    func testOverMonthLeavesTheDropEmpty() {
         let m = month(spent: 3500)
         XCTAssertTrue(m.isOver)
         XCTAssertEqual(m.left, -500)
         XCTAssertEqual(m.fill, 0)
-        XCTAssertEqual(m.displayFill, FillGaugeCalculator.deficitDisplayFloor)
     }
 
     func testFillClampsToOneAndZero() {
         XCTAssertEqual(month(spent: 0).fill, 1)
-        XCTAssertEqual(month(spent: 0).displayFill, 1)
         XCTAssertEqual(month(spent: 3000).fill, 0)
         // An unspent carry-in debt never pushes the fill past full.
         XCTAssertEqual(month(spent: 0, carryIn: -100).fill, 2900.0 / 3000.0, accuracy: 1e-9)
@@ -106,21 +104,44 @@ final class MonthDropletCalculatorTests: XCTestCase {
     }
 
     func testSubtextCopy() {
-        XCTAssertEqual(MonthDropletCalculator.subtext(month(), calendar: calendar), "of $3,000")
-        XCTAssertEqual(MonthDropletCalculator.subtext(month(carryIn: 200), calendar: calendar), "of $3,000 · $200 carried in")
-        XCTAssertEqual(MonthDropletCalculator.subtext(month(carryIn: -150), calendar: calendar), "of $3,000 · $150 behind from last month")
-        XCTAssertEqual(
-            MonthDropletCalculator.subtext(month(windowBudget: 1600, trackingSince: date(11, 12)), calendar: calendar),
-            "of $1,600 since Nov 12"
-        )
+        XCTAssertEqual(month().subtext, "of $3,000")
+        XCTAssertEqual(month(carryIn: 200).subtext, "of $3,000 · $200 carried in")
+        XCTAssertEqual(month(carryIn: -150).subtext, "of $3,000 · $150 behind from last month")
+        XCTAssertEqual(month(windowBudget: 1600, trackingSince: date(11, 12)).subtext, "of $1,600 since Nov 12")
         // A carry that rounds to under a dollar is left out.
-        XCTAssertEqual(MonthDropletCalculator.subtext(month(carryIn: Decimal(string: "0.4")!), calendar: calendar), "of $3,000")
-        XCTAssertEqual(MonthDropletCalculator.subtext(month(carryIn: Decimal(string: "-0.4")!), calendar: calendar), "of $3,000")
+        XCTAssertEqual(month(carryIn: Decimal(string: "0.4")!).subtext, "of $3,000")
+        XCTAssertEqual(month(carryIn: Decimal(string: "-0.4")!).subtext, "of $3,000")
     }
 
-    func testPurchaseAndMonthRoundTripThroughJSON() throws {
-        let m = month(carryIn: 50, spentByDay: [date(11, 3): 20])
-        let decoded = try JSONDecoder().decode(MonthDropletCalculator.Month.self, from: JSONEncoder().encode(m))
-        XCTAssertEqual(decoded, m)
+    func testSubtextUsesTheInjectedCalendar() {
+        // 23:30 UTC on Nov 12 is already Nov 13 in the device's zone when that zone is ahead of UTC.
+        let late = calendar.date(from: DateComponents(year: 2026, month: 11, day: 12, hour: 23, minute: 30))!
+        XCTAssertEqual(month(windowBudget: 1600, trackingSince: late).subtext, "of $1,600 since Nov 12")
+        var ahead = calendar
+        ahead.timeZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        let m = MonthDropletCalculator.month(
+            windowBudget: 1600, budgetedToDate: 400, spent: 100, carryIn: 0, trackingSince: late,
+            monthName: "November", spentByDay: [:], calendar: ahead
+        )
+        XCTAssertEqual(m.subtext, "of $1,600 since Nov 13")
+    }
+
+    func testOverByLessThanTheToleranceReadsAsZeroLeft() {
+        let cents = month(spent: 3000.40)
+        XCTAssertEqual(cents.left, Decimal(string: "-0.4")!)
+        XCTAssertFalse(cents.isOver)
+        XCTAssertEqual(cents.displayAmount, 0)
+        XCTAssertEqual(cents.fill, 0)
+        let exactly = month(spent: 3001)
+        XCTAssertTrue(exactly.isOver)
+        XCTAssertEqual(exactly.displayAmount, -1)
+        let under = month(spent: Decimal(string: "2999.60")!)
+        XCTAssertFalse(under.isOver)
+        XCTAssertEqual(under.displayAmount, Decimal(string: "0.4")!)
+    }
+
+    func testStoredDayMatchesDayStepsCalculator() {
+        let m = month(carryIn: 200, spentByDay: [date(11, 5): 45, date(11, 3): 20])
+        XCTAssertEqual(m.day, DayStepsCalculator.day(limit: m.startLevel, purchases: m.days))
     }
 }

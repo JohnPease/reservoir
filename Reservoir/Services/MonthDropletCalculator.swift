@@ -13,7 +13,7 @@ import Foundation
 ///   `left - paceLevel` is exactly the sentence's `paceDelta`.
 enum MonthDropletCalculator {
 
-    struct Month: Codable, Equatable {
+    struct Month: Equatable {
         var capacity: Decimal
         var startLevel: Decimal
         var left: Decimal
@@ -28,15 +28,20 @@ enum MonthDropletCalculator {
         /// One entry per day with counted spend, chronological; the merchant is the "MMM d" label.
         var days: [DayStepsCalculator.Purchase]
 
-        var isOver: Bool { left < 0 }
+        /// The month's figures as `DayStepsCalculator` steps, starting from `startLevel`.
+        var day: DayStepsCalculator.Day
+        /// "of $3,000 · $200 carried in", built with the calendar the month was resolved in.
+        var subtext: String
+
+        /// Uses the progress sentence's rule, so a few cents over reads as "$0 left", not "$0.40 over".
+        var isOver: Bool { BudgetSummaryCalculator.isOver(by: -left) }
+        /// What the droplet prints: `left`, floored at zero inside the over tolerance.
+        var displayAmount: Decimal { isOver ? left : max(left, 0) }
+        /// Water height, 0...1; empty once nothing is left.
         var fill: Double { DayStepsCalculator.fill(level: left, limit: capacity) }
-        /// Over the budget nothing is left, so a sliver of deficit water keeps the drop from reading as empty.
-        var displayFill: Double { isOver ? FillGaugeCalculator.deficitDisplayFloor : fill }
         var paceFill: Double { DayStepsCalculator.fill(level: paceLevel, limit: capacity) }
         /// The pace line hides at the very top or bottom of the drop, where it would sit on its edge.
         var showsPace: Bool { capacity > 0 && paceFill > 0 && paceFill < 1 }
-        /// The month as `DayStepsCalculator` steps, starting from `startLevel`.
-        var day: DayStepsCalculator.Day { DayStepsCalculator.day(limit: startLevel, purchases: days) }
     }
 
     /// - Parameters:
@@ -52,13 +57,12 @@ enum MonthDropletCalculator {
         calendar: Calendar
     ) -> Month {
         let startLevel = windowBudget + carryIn
+        let labelFormatter = BudgetSummaryCalculator.dateFormatter("MMM d", calendar: calendar)
         let days = spentByDay
             .filter { $0.value != 0 }
             .sorted { $0.key < $1.key }
             .map { day, amount in
-                DayStepsCalculator.Purchase(
-                    merchant: BudgetSummaryCalculator.monthDay(day, calendar: calendar), amount: amount, enteredAt: day
-                )
+                DayStepsCalculator.Purchase(merchant: labelFormatter.string(from: day), amount: amount, enteredAt: day)
             }
         return Month(
             capacity: windowBudget + max(carryIn, 0),
@@ -70,20 +74,22 @@ enum MonthDropletCalculator {
             windowBudget: windowBudget,
             trackingSince: trackingSince,
             monthName: monthName,
-            days: days
+            days: days,
+            day: DayStepsCalculator.day(limit: startLevel, purchases: days),
+            subtext: subtext(windowBudget: windowBudget, carryIn: carryIn, trackingSince: trackingSince, calendar: calendar)
         )
     }
 
     /// "of $3,000", then " · $200 carried in" or " · $150 behind from last month" when the carry
     /// rounds to at least a dollar; "since Nov 12" after the budget for a mid-month start.
-    static func subtext(_ month: Month, calendar: Calendar) -> String {
-        var text = "of \(BudgetSummaryCalculator.whole(month.windowBudget))"
-        if let since = month.trackingSince {
+    private static func subtext(windowBudget: Decimal, carryIn: Decimal, trackingSince: Date?, calendar: Calendar) -> String {
+        var text = "of \(BudgetSummaryCalculator.whole(windowBudget))"
+        if let since = trackingSince {
             text += " since \(BudgetSummaryCalculator.monthDay(since, calendar: calendar))"
         }
-        let rounded = BudgetSummaryCalculator.wholeDollars(month.carryIn)
-        if rounded > 0 { text += " · \(BudgetSummaryCalculator.whole(month.carryIn)) carried in" }
-        if rounded < 0 { text += " · \(BudgetSummaryCalculator.whole(-month.carryIn)) behind from last month" }
+        let rounded = BudgetSummaryCalculator.wholeDollars(carryIn)
+        if rounded > 0 { text += " · \(BudgetSummaryCalculator.whole(carryIn)) carried in" }
+        if rounded < 0 { text += " · \(BudgetSummaryCalculator.whole(-carryIn)) behind from last month" }
         return text
     }
 }
