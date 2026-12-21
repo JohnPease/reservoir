@@ -12,7 +12,6 @@ struct MonthDropletHeroView: View {
                 .font(.headline)
                 .foregroundStyle(Color("ReservoirTextPrimary"))
             DropletGaugeView(
-                displayFill: month.displayFill,
                 isOver: month.isOver,
                 fill: month.fill,
                 amount: month.displayAmount,

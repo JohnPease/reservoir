@@ -54,17 +54,15 @@ final class MonthDropletCalculatorTests: XCTestCase {
         }
     }
 
-    func testOverMonthUsesDeficitFloor() {
+    func testOverMonthLeavesTheDropEmpty() {
         let m = month(spent: 3500)
         XCTAssertTrue(m.isOver)
         XCTAssertEqual(m.left, -500)
         XCTAssertEqual(m.fill, 0)
-        XCTAssertEqual(m.displayFill, FillGaugeCalculator.deficitDisplayFloor)
     }
 
     func testFillClampsToOneAndZero() {
         XCTAssertEqual(month(spent: 0).fill, 1)
-        XCTAssertEqual(month(spent: 0).displayFill, 1)
         XCTAssertEqual(month(spent: 3000).fill, 0)
         // An unspent carry-in debt never pushes the fill past full.
         XCTAssertEqual(month(spent: 0, carryIn: -100).fill, 2900.0 / 3000.0, accuracy: 1e-9)
@@ -133,7 +131,7 @@ final class MonthDropletCalculatorTests: XCTestCase {
         XCTAssertEqual(cents.left, Decimal(string: "-0.4")!)
         XCTAssertFalse(cents.isOver)
         XCTAssertEqual(cents.displayAmount, 0)
-        XCTAssertEqual(cents.displayFill, 0)
+        XCTAssertEqual(cents.fill, 0)
         let exactly = month(spent: 3001)
         XCTAssertTrue(exactly.isOver)
         XCTAssertEqual(exactly.displayAmount, -1)

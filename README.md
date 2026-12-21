@@ -1219,8 +1219,9 @@ with one rule. Screens read it through a `GeometryReader`:
   heights by how far the month page has come in (so the pager grows or shrinks with the finger instead of jumping), and
   the daily and month stat rows crossfade by the same progress (only the row showing is read by VoiceOver). A month over
   by less than the sentence's $1 tolerance reads "$0 left", not "$0.40 over". The droplet's dashed marker is the shared
-  `DropMarker`.
-- **Moving water** (`WaterMotion`, `WaterMotionModel`): both droplets tilt their water surface with the phone using
+  `DropMarker`. Over budget, the daily and month droplets (and the landscape tanks) are empty, with no water drawn;
+  the red number says how far over (reservoir-4g0). The savings gauge keeps its deficit floor.
+- **Moving water** (`WaterMotion`, `WaterMotionModel`): both droplets tilt their water surface against the phone's lean, so it stays level and pools on the low side, using
   Core Motion gravity (nothing moves until about 10 degrees of lean, then 1.6x) plus the push of the hand, through a damped spring so it sloshes and settles. The
   angle follows the interface orientation, is clamped to about 50 degrees, runs only while a droplet is on
   screen, ripples more the faster it swings (two travelling waves plus a paler one behind), throws droplets off the surface on a hard shake (`SplashModel`), moves like a thick liquid (heavily damped, slow waves), and stays level under Reduce Motion or with no motion hardware (the simulator).

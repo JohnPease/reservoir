@@ -37,9 +37,8 @@ enum MonthDropletCalculator {
         var isOver: Bool { BudgetSummaryCalculator.isOver(by: -left) }
         /// What the droplet prints: `left`, floored at zero inside the over tolerance.
         var displayAmount: Decimal { isOver ? left : max(left, 0) }
+        /// Water height, 0...1; empty once nothing is left.
         var fill: Double { DayStepsCalculator.fill(level: left, limit: capacity) }
-        /// Over the budget nothing is left, so a sliver of deficit water keeps the drop from reading as empty.
-        var displayFill: Double { isOver ? FillGaugeCalculator.deficitDisplayFloor : fill }
         var paceFill: Double { DayStepsCalculator.fill(level: paceLevel, limit: capacity) }
         /// The pace line hides at the very top or bottom of the drop, where it would sit on its edge.
         var showsPace: Bool { capacity > 0 && paceFill > 0 && paceFill < 1 }

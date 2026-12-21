@@ -11,11 +11,8 @@ struct DropletHeroView: View {
     var identifiers: HeroIdentifiers = .budget
 
     private var isOver: Bool { summary.remaining < 0 }
+    /// Over the limit nothing is left, so the drop is empty; the number says how far over.
     private var fill: Double { DayStepsCalculator.fill(level: summary.remaining, limit: summary.limit) }
-
-    /// Over the limit nothing is left, so a sliver of deficit-colored water keeps the drop from
-    /// reading as simply empty.
-    private var displayFill: Double { isOver ? FillGaugeCalculator.deficitDisplayFloor : fill }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -25,7 +22,6 @@ struct DropletHeroView: View {
                     .foregroundStyle(Color("ReservoirTextPrimary"))
             }
             DropletGaugeView(
-                displayFill: displayFill,
                 isOver: isOver,
                 fill: fill,
                 amount: summary.remaining,
