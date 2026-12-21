@@ -301,7 +301,7 @@ the month and `budget.startDate`; `spent` is counted spend
   you'll finish November about $180 over, counting the $300 you started behind." /
   "...about $X under, counting the $500 carried over." / "...finish November even.");
   reset mode keeps "...about $X over budget." / "right on budget."
-- *Recovery and month warnings* (reservoir-nka.1, Today; reservoir-nka.2, widget): `BudgetRecoveryCalculator`
+- *Recovery and month warnings* (reservoir-nka.1, Today; reservoir-nka.2, widget; reservoir-nka.4, the Plans month strip marks the same level-3 crossing day): `BudgetRecoveryCalculator`
   (pure, no SwiftData/SwiftUI) runs only when a caller of `insights` passes
   `includeRecovery: true` (Today and the widget do; Plans doesn't) and is returned as the optional `BudgetInsights.recovery`. Carry
   into the month `C = remaining - paceDelta` (carry mode; an exact identity with the
@@ -1250,6 +1250,15 @@ carry line stops at yesterday. The viewed month and range are held by `GoalsView
 keeps them; the selected day stays local so scrubbing never re-runs the day walk. The mockups these
 follow are in `docs/design/foldable/` (open the HTML files in a browser).
 
+Over budget (reservoir-nka.4): when the month's spending goes past what it had (its budget plus the
+carry in), the spend chart draws a red line on that day annotated "Budget spent", and a red caption
+under it (`budget.strip.overBudget`) reads "Budget spent on Dec 14 · $120 over so far", or "... over at
+month end" for a past month. The rule is `BudgetMonthStripCalculator.Strip.overBudget`, the same as the
+Today banner's level 3 (`spent - (windowBudget + C)`, $1 tolerance), and a unit test pins the two
+together; a refund that brings the month back under clears it, and a later re-cross moves it to the later
+day. Week view draws the line only when that day is one of the seven bars; the caption shows either way.
+Both appear in full screen too.
+
 ### Home screen widget (reservoir-apd)
 
 A `ReservoirWidget` app extension (`ReservoirWidget/`, bundle id
@@ -1487,6 +1496,10 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
   checked while the app is open and, best effort, in the background. Turned on under Settings >
   Notifications; tapping a notification opens Today. See "Budget warning notifications" under
   Architecture above.
+- **Over-budget day on the month strip** (nka.4, implemented): Plans' Month card marks the day the
+  month's spending went past its budget (plus any carry in) with a red line and a caption, using the
+  same rule as Today's "Over budget" warning. See "Wide screens, landscape and the month strip" under
+  Architecture above.
 - **Bank connection alert** (kqy, implemented): an always-on local notification, sent from a
   background refresh, when a bank needs you to sign in again; it names the bank and tapping it opens
   Settings. At most one per break, and needs notification permission already granted. See
@@ -1631,6 +1644,12 @@ push, server or `BGProcessingTask`.
   `BackgroundRefreshFooterUITests` the Settings footer wordings (forced with
   `UITEST_BACKGROUND_REFRESH_STATUS=available|denied` and `UITEST_LOW_POWER_MODE=1|0`). Real background runs are manual (checklist under
   "Background refresh (reservoir-kqy)").
+- Month strip over-budget marker (nka.4): `BudgetMonthStripCalculatorTests` cover the crossing rule
+  and pin it to the banner's level 3; `BudgetUITests` check the caption on the over-budget scenario
+  and its absence on the seeded one. The line itself is manual. Manual checklist:
+  1. Over-budget month: the red "Budget spent" line is on the right day in Month and Week views, in
+     both light and dark mode, and in full screen.
+  2. Paging to a past over month shows "... over at month end".
 - Budget warning notifications (nka.3): UI tests (`BudgetWarningSettingsUITests`) script the
   permission with `UITEST_NOTIFICATION_PERMISSION=allow|deny|alreadyDenied` and reset the toggle
   and record with `UITEST_RESET_BUDGET_WARNINGS=1`; the real system dialog never appears. Real
