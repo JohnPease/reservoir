@@ -1215,7 +1215,11 @@ with one rule. Screens read it through a `GeometryReader`:
   the water and the pace line is exactly the sentence's "under/over pace" amount. In the landscape tank each band is
   one day's spend (the daily tank's list of purchases becomes a list of days). Identifiers: `today.heroPager`,
   `today.heroPager.dots`, `today.monthHero`, `today.monthHero.amount`, `today.monthHero.stats`,
-  `today.monthTank`, `today.monthTank.remaining`, `today.monthTank.days`.
+  `today.monthTank`, `today.monthTank.remaining`, `today.monthTank.days`. While swiping, `PagerLayout` blends the two pages'
+  heights by how far the month page has come in (so the pager grows or shrinks with the finger instead of jumping), and
+  the daily and month stat rows crossfade by the same progress (only the row showing is read by VoiceOver). A month over
+  by less than the sentence's $1 tolerance reads "$0 left", not "$0.40 over". The droplet's dashed marker is the shared
+  `DropMarker`.
 - **Moving water** (`WaterMotion`, `WaterMotionModel`): both droplets tilt their water surface with the phone using
   Core Motion gravity (nothing moves until about 10 degrees of lean, then 1.6x) plus the push of the hand, through a damped spring so it sloshes and settles. The
   angle follows the interface orientation, is clamped to about 50 degrees, runs only while a droplet is on
@@ -1614,8 +1618,9 @@ push, server or `BGProcessingTask`.
   test never writes the real App Group snapshot or reloads widget timelines.
 - Month droplet (reservoir-kjk): unit tests cover `MonthDropletCalculator` and the identities with
   `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
-  pages. Swipe feel, dark mode legibility of the pace line, Reduce Motion (a dot tap switches with no animation),
-  VoiceOver (only the visible page and the two dots are read) and the foldable's three layouts are manual.
+  pages and check each page's stat row. Swipe slowly between the pages in portrait and landscape (no jump or clipping),
+  dark mode legibility of the pace line, Reduce Motion (a dot tap switches with no animation), a month over by
+  cents reads "$0 left", VoiceOver (only the visible page and the two dots are read) and the foldable's three layouts are manual.
 - Background refresh (kqy): `BackgroundRefreshRunnerTests` cover every guard and ordering rule with fakes,
   `ModelContainerFactoryTests` a garbage store file (replaced when discarding is allowed, untouched
   otherwise), `AppDataStackTests` the launch-never-discards rule and the recovery when active,
