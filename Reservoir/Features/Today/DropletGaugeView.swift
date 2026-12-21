@@ -65,28 +65,11 @@ struct DropletGaugeView: View {
             .padding(.horizontal, 28)
             .offset(y: 38)
             if let markerFill {
-                marker(fill: markerFill)
+                DropMarker(
+                    dropSize: Self.dropSize, y: Self.dropSize.height * (1 - CGFloat(markerFill)), label: markerLabel
+                )
             }
         }
         .frame(width: Self.dropSize.width, height: Self.dropSize.height)
-    }
-
-    /// Dashed like the tank's base line, a little wider than the drop, with its label to the right.
-    private func marker(fill: Double) -> some View {
-        let size = Self.dropSize
-        let y = size.height * (1 - CGFloat(fill))
-        return ZStack(alignment: .topLeading) {
-            Rectangle()
-                .stroke(Color("ReservoirTextPrimary"), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                .frame(width: size.width + 12, height: 1)
-                .offset(x: -6, y: y)
-            Text(markerLabel)
-                .font(.caption2)
-                .foregroundStyle(Color("ReservoirTextSecondary"))
-                .fixedSize()
-                .offset(x: size.width + 8, y: y - 7)
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .accessibilityHidden(true)
     }
 }

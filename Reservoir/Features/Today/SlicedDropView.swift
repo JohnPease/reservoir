@@ -61,14 +61,7 @@ struct SlicedDropView: View {
             }
             if let marker {
                 let markerY = size.height * (1 - DayStepsCalculator.fill(level: marker.level, limit: scale))
-                Rectangle()
-                    .stroke(Color("ReservoirTextPrimary"), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                    .frame(width: size.width + 12, height: 1)
-                    .offset(x: -6, y: markerY)
-                Text(marker.label)
-                    .font(.caption2)
-                    .foregroundStyle(Color("ReservoirTextSecondary"))
-                    .offset(x: size.width + 8, y: markerY - 7)
+                DropMarker(dropSize: size, y: markerY, label: marker.label)
             }
         }
         .frame(width: size.width, height: size.height)
