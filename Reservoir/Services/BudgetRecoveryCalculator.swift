@@ -82,8 +82,6 @@ enum BudgetRecoveryCalculator {
         var text: String { lines.map(\.text).joined(separator: " ") }
         /// Titles included, for VoiceOver.
         var accessibilityText: String { sections.map(\.accessibilityText).joined(separator: " ") }
-        /// Unused by Today's view today; kept as intentional API for reservoir-nka.4.
-        var isDeficit: Bool { lines.contains { $0.deficitPhrase != nil } }
     }
 
     struct Result: Codable, Equatable {
