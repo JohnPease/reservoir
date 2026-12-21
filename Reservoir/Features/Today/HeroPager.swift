@@ -43,12 +43,10 @@ struct HeroPager<TodayPage: View, MonthPage: View>: View {
                         .environment(\.waterIsActive, page == .month)
                         .id(HeroPage.month)
                         .accessibilityHidden(page != .month)
-                        .onGeometryChange(for: Double.self) { proxy in
-                            PagerLayout.progress(minX: proxy.frame(in: .named(Self.scrollSpace)).minX, pageWidth: proxy.size.width)
-                        } action: { newValue in
+                        .modifier(SwipeProgressReader(space: Self.scrollSpace) { newValue in
                             swipeProgress = newValue
                             progress?.wrappedValue = newValue
-                        }
+                        })
                 }
                 .scrollTargetLayout()
             }
@@ -99,6 +97,19 @@ private struct PageDots: UIViewRepresentable {
         @objc func changed(_ control: UIPageControl) {
             page.wrappedValue = HeroPage.allCases[control.currentPage]
         }
+    }
+}
+
+/// Reports how far the page it is on has come into view, from its offset in the scroll view's space.
+/// Its own non-generic type so the geometry closures don't capture `HeroPager`'s page types.
+private struct SwipeProgressReader: ViewModifier {
+    let space: String
+    let onChange: (Double) -> Void
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Double.self) { proxy in
+            PagerLayout.progress(minX: proxy.frame(in: .named(space)).minX, pageWidth: proxy.size.width)
+        } action: { onChange($0) }
     }
 }
 
