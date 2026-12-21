@@ -147,6 +147,12 @@ private struct StripBody: View {
             spendChart
                 .frame(height: spendHeight)
                 .accessibilityIdentifier("budget.strip.spend")
+            if let caption = overBudgetCaption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(Color("ReservoirDeficit"))
+                    .accessibilityIdentifier("budget.strip.overBudget")
+            }
 
             Text("Carried forward")
                 .font(.caption)
@@ -207,6 +213,20 @@ private struct StripBody: View {
         return "Right on the base \(when)"
     }
 
+    /// "Budget spent on Dec 14 · $120 over so far"; "at month end" once the month is over.
+    private var overBudgetCaption: String? {
+        guard let over = strip.overBudget else { return nil }
+        let day = BudgetSummaryCalculator.monthDay(over.date, calendar: calendar)
+        let when = isCurrentMonth ? "so far" : "at month end"
+        return "Budget spent on \(day) · \(BudgetSummaryCalculator.whole(over.overBy)) over \(when)"
+    }
+
+    /// The crossing day, when it is one of the visible bars (Week can start after it).
+    private var overBudgetDate: Date? {
+        guard let date = strip.overBudget?.date, days.contains(where: { $0.date == date }) else { return nil }
+        return date
+    }
+
     private var spendChart: some View {
         Chart {
             ForEach(days) { day in
@@ -220,6 +240,16 @@ private struct StripBody: View {
                 RuleMark(y: .value("Base", base.doubleValue))
                     .foregroundStyle(Color("ReservoirTextSecondary"))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            }
+            if let overBudgetDate {
+                RuleMark(x: .value("Over budget", overBudgetDate, unit: .day))
+                    .foregroundStyle(Color("ReservoirDeficit"))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+                    .annotation(position: .top, alignment: .leading) {
+                        Text("Budget spent")
+                            .font(.caption2)
+                            .foregroundStyle(Color("ReservoirDeficit"))
+                    }
             }
             if let selected {
                 RuleMark(x: .value("Selected", selected.date, unit: .day))
