@@ -1251,7 +1251,7 @@ keeps them; the selected day stays local so scrubbing never re-runs the day walk
 follow are in `docs/design/foldable/` (open the HTML files in a browser).
 
 Over budget (reservoir-nka.4): when the month's spending goes past what it had (its budget plus the
-carry in), the spend chart draws a red line on that day annotated "Budget spent", and a red caption
+carry in), the spend chart draws a dashed red line on that day annotated "Budget spent", and a red caption
 under it (`budget.strip.overBudget`) reads "Budget spent on Dec 14 · $120 over so far", or "... over at
 month end" for a past month. The rule is `BudgetMonthStripCalculator.Strip.overBudget`, the same as the
 Today banner's level 3 (`spent - (windowBudget + C)`, $1 tolerance), and a unit test pins the two

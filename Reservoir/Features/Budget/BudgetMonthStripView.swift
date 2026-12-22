@@ -244,7 +244,8 @@ private struct StripBody: View {
             if let overBudgetDate {
                 RuleMark(x: .value("Over budget", overBudgetDate, unit: .day))
                     .foregroundStyle(Color("ReservoirDeficit"))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+                    // Dashed like the droplets' markers.
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .annotation(position: .top, alignment: .leading) {
                         Text("Budget spent")
                             .font(.caption2)
