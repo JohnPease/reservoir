@@ -39,6 +39,20 @@ enum BudgetMonthStripCalculator {
         /// Whether an earlier month exists to page back to.
         var hasPrevious: Bool
         var hasNext: Bool
+        /// The day the month's spending went past what the month had (its budget plus the carry
+        /// in), or `nil` while it is within that. Same rule as the Today banner's level 3
+        /// (`BudgetRecoveryCalculator.warning`: `isOver(by: spent - (windowBudget + C))`, $1
+        /// tolerance), so for the current month the strip and the banner agree; a past month has no
+        /// banner and keeps its own crossing. A refund that brings the month back under clears it,
+        /// and a later re-cross moves it to the later day.
+        var overBudget: OverBudget?
+    }
+
+    /// The crossing day and how far over the month stands through the last non-future day
+    /// (so "so far" for the current month, the month's end for a past one).
+    struct OverBudget: Equatable {
+        var date: Date
+        var overBy: Decimal
     }
 
     /// `nil` when the month is before the budget starts or after `referenceDate`'s month.
@@ -100,7 +114,26 @@ enum BudgetMonthStripCalculator {
             days: days,
             carryNow: carryNow,
             hasPrevious: monthInterval.start > firstMonthStart,
-            hasNext: monthInterval.start < currentMonthStart
+            hasNext: monthInterval.start < currentMonthStart,
+            overBudget: overBudget(days)
         )
+    }
+
+    /// Walks the non-future days (today included, as the banner's `spent` includes it) keeping
+    /// the month-to-date spend; the crossing day is the first of the final unbroken run over.
+    private static func overBudget(_ days: [Day]) -> OverBudget? {
+        // The banner's `windowBudget + C`: the month's bases plus the carry into its first day.
+        let available = days.reduce(Decimal(0)) { $0 + $1.base } + (days.first?.carryIn ?? 0)
+        var cumulative: Decimal = 0
+        var crossing: Date?
+        for day in days where !day.isFuture {
+            cumulative += day.spent
+            if BudgetSummaryCalculator.isOver(by: cumulative - available) {
+                crossing = crossing ?? day.date
+            } else {
+                crossing = nil
+            }
+        }
+        return crossing.map { OverBudget(date: $0, overBy: cumulative - available) }
     }
 }

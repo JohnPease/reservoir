@@ -92,6 +92,11 @@ enum UITestScenario: String {
     /// with its point-of-no-return line (reservoir-nka.1). Pair with `UITEST_SEED_LINKED_ACCOUNT=1`.
     case budgetPointOfNoReturn
 
+    /// A $3,000 budget on "uitest-account" that started the 1st of last month, with one $4,000
+    /// imported charge on the 2nd of last month, so last month's strip says its budget was spent
+    /// "at month end" (reservoir-nka.4). Pair with `UITEST_SEED_LINKED_ACCOUNT=1`.
+    case budgetOverLastMonth
+
     /// Categorized history for Today's category card, "higher than usual" callout and "Coming up"
     /// card (reservoir-qj2, reservoir-nm8): Entertainment $30 in each of the three months before
     /// this one and $120 this month, and a $15 monthly "Streaming Co" charge whose next one is due
@@ -593,6 +598,26 @@ enum UITestScenario: String {
                 type: .variable,
                 entryMethod: .imported,
                 plaidTransactionID: "uitest-budget-big-txn",
+                plaidItemID: "uitest-item",
+                plaidAccountID: "uitest-account"
+            ))
+
+        case .budgetOverLastMonth:
+            let lastMonth = Calendar.current.date(
+                byAdding: .month, value: -1, to: BudgetValidator.defaultStartDate(referenceDate: .now)
+            )!
+            context.insert(Budget(
+                monthlyAmount: 3000,
+                startDate: lastMonth,
+                selectedAccountIDs: ["uitest-account"]
+            ))
+            context.insert(SpendTransaction(
+                amount: 4000,
+                date: Calendar.current.date(byAdding: .day, value: 1, to: lastMonth)!,
+                merchantName: "Big Purchase",
+                type: .variable,
+                entryMethod: .imported,
+                plaidTransactionID: "uitest-budget-last-month-txn",
                 plaidItemID: "uitest-item",
                 plaidAccountID: "uitest-account"
             ))

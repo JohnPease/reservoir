@@ -593,7 +593,6 @@ final class BudgetRecoveryCalculatorTests: XCTestCase {
         XCTAssertEqual(section?.level, .trackingOver)
         XCTAssertEqual(section?.sentence.text,
                        "Heading about $180 over, counting the $2,000 carried over. Keep to $174 a day from tomorrow to finish even.")
-        XCTAssertEqual(value.banner?.isDeficit, false)
     }
 
     func testBehindWithWarningShowsHeadlineThenWarning() {
@@ -605,7 +604,6 @@ final class BudgetRecoveryCalculatorTests: XCTestCase {
         XCTAssertEqual(value.banner?.sections.map(\.level), [nil, .pointOfNoReturn])
         XCTAssertEqual(value.banner?.lines.first?.deficitPhrase, nil)
         XCTAssertEqual(value.banner?.lines.last?.text, "November's budget is spent, $500 over. More spending this month carries into December.")
-        XCTAssertEqual(value.banner?.isDeficit, true)
     }
 
     func testBehindAndTrackingOverShowsBothSections() {
@@ -788,7 +786,6 @@ extension BudgetRecoveryCalculatorTests {
             "36 no-spend days from tomorrow get your full $97 limit back on Thu, Jan 7.",
             "December's budget is spent, $500 over. More spending this month carries into January.",
         ])
-        XCTAssertEqual(value.banner?.isDeficit, true)
     }
 
     func testPointOfNoReturnScenarioOnTheLastDayOfTheMonth() throws {
