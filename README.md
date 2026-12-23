@@ -1257,7 +1257,11 @@ month end" for a past month. The rule is `BudgetMonthStripCalculator.Strip.overB
 Today banner's level 3 (`spent - (windowBudget + C)`, $1 tolerance), and a unit test pins the two
 together; a refund that brings the month back under clears it, and a later re-cross moves it to the later
 day. Week view draws the line only when that day is one of the seven bars; the caption shows either way.
-Both appear in full screen too.
+Early in a month, Week's bars from the end of last month never show last month's line: the strip marks
+only the month being viewed. The "Budget spent" label slides left to stay inside the chart when the line
+is near its right edge, the gray selection line is skipped on the marked day so the dashes stay visible,
+and the line and label are hidden from VoiceOver because the caption reads the same. Both appear in
+full screen too.
 
 ### Home screen widget (reservoir-apd)
 

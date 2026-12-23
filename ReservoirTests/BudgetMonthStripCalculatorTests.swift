@@ -190,18 +190,18 @@ final class BudgetMonthStripCalculatorTests: XCTestCase {
     func testCarriedSurplusPushesTheCrossingLaterAndDebtPullsItEarlier() throws {
         // September base is 310, October 300 ($9,300 a month); spending 9,000 or 9,600 in September
         // carries +300 or -300 into October.
-        let spendOct = { (self: BudgetMonthStripCalculatorTests) in
-            [self.spend(9500, on: self.date(2026, 10, 2)), self.spend(150, on: self.date(2026, 10, 3))]
+        func october() -> [SpendTransaction] {
+            [spend(9500, on: date(2026, 10, 2)), spend(150, on: date(2026, 10, 3))]
         }
         let now = date(2026, 10, 5)
 
         let surplus = budget(start: date(2026, 9, 1), amount: 9300)
-        let surplusRows = [spend(9000, on: date(2026, 9, 15))] + spendOct(self)
+        let surplusRows = [spend(9000, on: date(2026, 9, 15))] + october()
         let later = try XCTUnwrap(strip(surplus, surplusRows, month: now, now: now)).overBudget
         XCTAssertEqual(later, .init(date: calendar.startOfDay(for: date(2026, 10, 3)), overBy: 50))
 
         let debt = budget(start: date(2026, 9, 1), amount: 9300)
-        let debtRows = [spend(9600, on: date(2026, 9, 15))] + spendOct(self)
+        let debtRows = [spend(9600, on: date(2026, 9, 15))] + october()
         let earlier = try XCTUnwrap(strip(debt, debtRows, month: now, now: now)).overBudget
         XCTAssertEqual(earlier, .init(date: calendar.startOfDay(for: date(2026, 10, 2)), overBy: 650))
     }
@@ -252,13 +252,43 @@ final class BudgetMonthStripCalculatorTests: XCTestCase {
 
     // MARK: - Consistency with the Today banner's level 3
 
-    func testOverBudgetMatchesTheBannersPointOfNoReturn() throws {
-        struct Scenario {
-            var start: (Int, Int, Int)
-            var carries: Bool
-            var spends: [(Decimal, Int, Int)]
-            var now: (Int, Int)
+    private struct Scenario {
+        var start: (Int, Int, Int)
+        var carries: Bool
+        var spends: [(Decimal, Int, Int)]
+        var now: (Int, Int)
+    }
+
+    /// Runs each scenario through the strip and the Today banner with `calendar` and checks they
+    /// agree on whether the month is over and by how much. Dates are noon in `calendar`'s zone;
+    /// a budget starting in September is $9,300 a month, otherwise $3,100.
+    private func assertStripMatchesBanner(_ scenarios: [Scenario], year: Int = 2026, calendar: Calendar) throws {
+        func day(_ month: Int, _ day: Int, in year: Int = year) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
         }
+        for scenario in scenarios {
+            let b = Budget(
+                monthlyAmount: scenario.start.1 == 9 ? 9300 : 3100,
+                startDate: day(scenario.start.1, scenario.start.2, in: scenario.start.0),
+                carriesAcrossMonths: scenario.carries, selectedAccountIDs: ["a"]
+            )
+            context.insert(b)
+            let rows = scenario.spends.map { spend($0.0, on: day($0.1, $0.2)) }
+            let now = day(scenario.now.0, scenario.now.1)
+            let stripResult = try XCTUnwrap(BudgetMonthStripCalculator.strip(
+                budget: b, transactions: rows, month: now, referenceDate: now, calendar: calendar
+            ))
+            let insights = try XCTUnwrap(BudgetSummaryCalculator.insights(
+                budget: b, transactions: rows, isAccountBackfillComplete: true, referenceDate: now,
+                linkedAccounts: [], linkedItems: [], includeRecovery: true, calendar: calendar
+            ))
+            let warning = try XCTUnwrap(insights.recovery, "\(scenario)").warning
+            XCTAssertEqual(stripResult.overBudget != nil, warning.level == .pointOfNoReturn, "\(scenario)")
+            XCTAssertEqual(stripResult.overBudget?.overBy, warning.overBy, "\(scenario)")
+        }
+    }
+
+    func testOverBudgetMatchesTheBannersPointOfNoReturn() throws {
         let scenarios = [
             Scenario(start: (2026, 10, 1), carries: true, spends: [(3000, 10, 2)], now: (10, 5)),
             Scenario(start: (2026, 10, 1), carries: true, spends: [(3000, 10, 2), (150, 10, 4)], now: (10, 5)),
@@ -271,21 +301,41 @@ final class BudgetMonthStripCalculatorTests: XCTestCase {
             Scenario(start: (2026, 10, 21), carries: true, spends: [(1150, 10, 22)], now: (10, 25)),
             Scenario(start: (2026, 10, 1), carries: true, spends: [(3200, 10, 2), (-200, 10, 3)], now: (10, 5)),
         ]
-        for scenario in scenarios {
-            let b = budget(
-                start: date(scenario.start.0, scenario.start.1, scenario.start.2),
-                carries: scenario.carries, amount: scenario.start.1 == 9 ? 9300 : 3100
-            )
-            let rows = scenario.spends.map { spend($0.0, on: date(2026, $0.1, $0.2)) }
-            let now = date(2026, scenario.now.0, scenario.now.1)
-            let stripResult = try XCTUnwrap(strip(b, rows, month: now, now: now))
-            let insights = try XCTUnwrap(BudgetSummaryCalculator.insights(
-                budget: b, transactions: rows, isAccountBackfillComplete: true, referenceDate: now,
-                linkedAccounts: [], linkedItems: [], includeRecovery: true, calendar: calendar
-            ))
-            let warning = try XCTUnwrap(insights.recovery).warning
-            XCTAssertEqual(stripResult.overBudget != nil, warning.level == .pointOfNoReturn, "\(scenario)")
-            XCTAssertEqual(stripResult.overBudget?.overBy, warning.overBy, "\(scenario)")
-        }
+        try assertStripMatchesBanner(scenarios, calendar: calendar)
+    }
+
+    func testOverBudgetMatchesTheBannerOnTheFirstOfTheMonth() throws {
+        // September carries -300 or +300 into October; the 1st is both the window's first day and today.
+        try assertStripMatchesBanner([
+            Scenario(start: (2026, 9, 1), carries: true, spends: [(9600, 9, 15), (9100, 10, 1)], now: (10, 1)),
+            Scenario(start: (2026, 9, 1), carries: true, spends: [(9600, 9, 15), (8900, 10, 1)], now: (10, 1)),
+            Scenario(start: (2026, 9, 1), carries: true, spends: [(9000, 9, 15), (9500, 10, 1)], now: (10, 1)),
+            Scenario(start: (2026, 9, 1), carries: true, spends: [(9000, 9, 15)], now: (10, 1)),
+            Scenario(start: (2026, 9, 1), carries: false, spends: [(9600, 9, 15), (9350, 10, 1)], now: (10, 1)),
+        ], calendar: calendar)
+    }
+
+    func testOverBudgetMatchesTheBannerForAMidMonthStartInAnEarlierMonth() throws {
+        // Sept 20-30 is 11 days of $310: 3,410, so spending 3,000 carries +410 and 4,000 carries -590.
+        try assertStripMatchesBanner([
+            Scenario(start: (2026, 9, 20), carries: true, spends: [(3000, 9, 25), (9800, 10, 3)], now: (10, 5)),
+            Scenario(start: (2026, 9, 20), carries: true, spends: [(3000, 9, 25), (9600, 10, 3)], now: (10, 5)),
+            Scenario(start: (2026, 9, 20), carries: true, spends: [(4000, 9, 25), (8800, 10, 3)], now: (10, 5)),
+            Scenario(start: (2026, 9, 20), carries: false, spends: [(4000, 9, 25), (9350, 10, 3)], now: (10, 5)),
+        ], calendar: calendar)
+    }
+
+    func testOverBudgetMatchesTheBannerAcrossADaylightSavingChange() throws {
+        // Sao Paulo skipped midnight on 2018-11-04, so that day is 23 hours long. Oct 28-31 is four
+        // days of $100, so spending 200 carries +200 into November's 3,100.
+        var sp = Calendar(identifier: .gregorian)
+        sp.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        try assertStripMatchesBanner([
+            Scenario(start: (2018, 10, 28), carries: true, spends: [(200, 10, 30), (3400, 11, 4)], now: (11, 8)),
+            Scenario(start: (2018, 10, 28), carries: true, spends: [(200, 10, 30), (3000, 11, 4)], now: (11, 8)),
+            Scenario(start: (2018, 10, 28), carries: true, spends: [(3600, 11, 3), (-300, 11, 4)], now: (11, 4)),
+            Scenario(start: (2018, 10, 28), carries: true, spends: [(3600, 11, 3)], now: (11, 4)),
+            Scenario(start: (2018, 10, 28), carries: false, spends: [(3150, 11, 4)], now: (11, 5)),
+        ], year: 2018, calendar: sp)
     }
 }

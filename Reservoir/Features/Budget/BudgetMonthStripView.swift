@@ -205,20 +205,20 @@ private struct StripBody: View {
     }
 
     /// "So far" while the month is running, "at month end" once it is over.
+    private var periodPhrase: String { isCurrentMonth ? "so far" : "at month end" }
+
     private var carryText: String {
-        let when = isCurrentMonth ? "so far" : "at month end"
         let carry = strip.carryNow
-        if carry > 0 { return "\(BudgetSummaryCalculator.whole(carry)) ahead \(when)" }
-        if carry < 0 { return "\(BudgetSummaryCalculator.whole(-carry)) behind \(when)" }
-        return "Right on the base \(when)"
+        if carry > 0 { return "\(BudgetSummaryCalculator.whole(carry)) ahead \(periodPhrase)" }
+        if carry < 0 { return "\(BudgetSummaryCalculator.whole(-carry)) behind \(periodPhrase)" }
+        return "Right on the base \(periodPhrase)"
     }
 
     /// "Budget spent on Dec 14 · $120 over so far"; "at month end" once the month is over.
     private var overBudgetCaption: String? {
         guard let over = strip.overBudget else { return nil }
         let day = BudgetSummaryCalculator.monthDay(over.date, calendar: calendar)
-        let when = isCurrentMonth ? "so far" : "at month end"
-        return "Budget spent on \(day) · \(BudgetSummaryCalculator.whole(over.overBy)) over \(when)"
+        return "Budget spent on \(day) · \(BudgetSummaryCalculator.whole(over.overBy)) over \(periodPhrase)"
     }
 
     /// The crossing day, when it is one of the visible bars (Week can start after it).
@@ -244,15 +244,23 @@ private struct StripBody: View {
             if let overBudgetDate {
                 RuleMark(x: .value("Over budget", overBudgetDate, unit: .day))
                     .foregroundStyle(Color("ReservoirDeficit"))
-                    // Dashed like the droplets' markers.
+                    // Dashed like the droplets' markers, and decorative like them: the caption under
+                    // the chart says the same for VoiceOver.
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                    .annotation(position: .top, alignment: .leading) {
+                    // A crossing on today in Week, or late in the month, would run the label off
+                    // the right edge, so it slides back inside the plot.
+                    .annotation(
+                        position: .top, alignment: .leading,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                    ) {
                         Text("Budget spent")
                             .font(.caption2)
                             .foregroundStyle(Color("ReservoirDeficit"))
                     }
+                    .accessibilityHidden(true)
             }
-            if let selected {
+            // The dashed line already marks its own day; a selection rule on top would hide the dashes.
+            if let selected, selected.date != overBudgetDate {
                 RuleMark(x: .value("Selected", selected.date, unit: .day))
                     .foregroundStyle(Color("ReservoirTextPrimary").opacity(0.4))
             }

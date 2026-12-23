@@ -42,8 +42,9 @@ enum BudgetMonthStripCalculator {
         /// The day the month's spending went past what the month had (its budget plus the carry
         /// in), or `nil` while it is within that. Same rule as the Today banner's level 3
         /// (`BudgetRecoveryCalculator.warning`: `isOver(by: spent - (windowBudget + C))`, $1
-        /// tolerance), so the strip and the banner never disagree; a refund that brings the month
-        /// back under clears it, and a later re-cross moves it to the later day.
+        /// tolerance), so for the current month the strip and the banner agree; a past month has no
+        /// banner and keeps its own crossing. A refund that brings the month back under clears it,
+        /// and a later re-cross moves it to the later day.
         var overBudget: OverBudget?
     }
 

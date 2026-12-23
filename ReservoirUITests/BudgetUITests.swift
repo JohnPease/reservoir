@@ -122,10 +122,34 @@ final class BudgetUITests: XCTestCase {
         let app = launchedApp(scenario: "budgetPointOfNoReturn", seedAccount: true)
         app.tabBars.buttons["Plans"].tap()
         XCTAssertTrue(app.otherElements["budget.strip"].waitForExistence(timeout: 5))
+        // $3,500 today against a $3,000 month with nothing carried in.
+        XCTAssertEqual(
+            app.staticTexts["budget.strip.overBudget"].label,
+            "Budget spent on \(Self.monthDay(.now)) · $500 over so far"
+        )
+    }
+
+    func testMonthStripCaptionsAPastMonthsOverageAtMonthEnd() {
+        let app = launchedApp(scenario: "budgetOverLastMonth", seedAccount: true)
+        app.tabBars.buttons["Plans"].tap()
+        XCTAssertTrue(app.otherElements["budget.strip"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["budget.strip.overBudget"].exists, "this month carries the debt but has not spent")
+        app.buttons["budget.strip.previous"].tap()
+        // $4,000 on the 2nd of last month against its $3,000.
+        let calendar = Calendar.current
+        let thisMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: .now))!
+        let secondOfLastMonth = calendar.date(byAdding: DateComponents(month: -1, day: 1), to: thisMonth)!
         let caption = app.staticTexts["budget.strip.overBudget"]
-        XCTAssertTrue(caption.exists)
-        XCTAssertTrue(caption.label.hasPrefix("Budget spent on"), caption.label)
-        XCTAssertTrue(caption.label.contains("over so far"), caption.label)
+        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        XCTAssertEqual(caption.label, "Budget spent on \(Self.monthDay(secondOfLastMonth)) · $1,000 over at month end")
+    }
+
+    /// The app's "MMM d" caption date, in en_US like `BudgetSummaryCalculator.monthDay`.
+    private static func monthDay(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MMM d"
+        return formatter.string(from: date)
     }
 
     func testMonthStripHasNoOverBudgetCaptionWhenWithinBudget() {
