@@ -1381,6 +1381,45 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
   `PlaidServiceLive`; only its status mapping is tested). Real permission prompts, delivery and
   tap handling are manual (checklist under Testing).
 
+### Ask Reservoir (reservoir-9li, spike)
+
+"Hey Siri, ask Reservoir" is a two-turn App Shortcut: Siri asks "What do you want to know?", the answer
+is spoken (1-3 sentences, always naming the dates and names it used) and a static card is shown. The
+spike proves the chain and measures the on-device model; it is not the finished feature.
+
+```
+question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
+         -> QueryValidator (dates, names, clamps) -> QueryRequest
+         -> SpendingQueryExecutor over a SpendingDataset snapshot -> QueryResult
+         -> AnswerTemplates -> SpendingAnswer (spoken + card)
+```
+
+- **On-device only.** Every `LanguageModelSession` uses `SystemLanguageModel.default`. No network, no
+  `PrivateCloudComputeLanguageModel`, no tool intents; `OnDeviceOnlyGuardTests` scans the source tree and fails
+  if any appear. The model only fills the form; it never computes a figure or writes a date. Swift does all
+  the math, and a period is resolved to the most recent occurrence (the model never supplies a year).
+- **Same numbers as the app.** Spending is every `SpendTransaction` (no account filter), mapped by
+  `CategorySpendCalculator.Entry.init(_:)`; month-by-category answers and comparisons go through
+  `CategorySpendCalculator.month(...)`, so they equal Spending by category (same-days comparison for a month
+  in progress). Budget answers repeat `BudgetSummaryCalculator`'s own sentences word for word
+  (`BudgetFacts`); spending answers say "in total" and never "budget".
+- **Where it lives.** Pure logic, no availability gate, in `Services/SpendingQuestions/` (`SpendingDataset`,
+  `RawQuery`, `QueryValidator`, `PeriodResolver`, `NameMatcher`, `SpendingQueryExecutor`, `AnswerTemplates`,
+  `PeriodPhrase`, `SpendingQueryLog`). The FoundationModels pieces (`QuerySpec`, `LiveSpendingAnswerService`)
+  are in `Services/SpendingQuestions/Model/` and the intent, shortcut, card view and registration in
+  `App/Intents/`, all `@available(iOS 27.0, *)`. The deployment target stays iOS 17.0; FoundationModels is
+  weak-linked (`LC_LOAD_WEAK_DYLIB`), so the app still launches on iOS 17.
+- **Privacy.** Logs (`Logger`, category `siri`) record enum fields, month offsets, which form fields were
+  filled, name-match kinds, clamps, timings and token counts. Never amounts, merchant, category or account
+  names, or the question text.
+- **Spike support.** Totals (sum, count), breakdowns by category, merchant or fixed/variable, month-over-month
+  comparison by category, transaction lists and budget status. Anything else is understood and answered with
+  "I can't answer that kind of question yet" (`QueryResult.notYetSupported`).
+- **Debug harness.** In debug builds, Settings > Ask Reservoir harness asks a free-text question and shows the
+  form, the validated request, the answer, the card, timings and token counts, or runs the phrasing catalog
+  (`AskHarnessFixtures`, expectations written before running) and scores spec accuracy, the budget/this
+  month/last month/yesterday group, name matching and latency. It runs on the phone's real data.
+
 ## Technical details
 
 - **Minimum iOS version**: 17.0 (required for SwiftData and `@Observable`)
@@ -1513,6 +1552,8 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
   and/or savings limit), with over-budget, syncing, choose-accounts,
   set-up, estimate-after-midnight and needs-refresh states. See "Home screen
   widget" under Architecture above.
+- **Ask Reservoir** (reservoir-9li spike, iOS 27 only): ask Siri a question about your spending or budget and
+  hear a short answer plus a card. Spike scope only; see "Ask Reservoir" under Architecture above.
 - 🚧 Everything else is still in progress — see
   [`docs/PROJECT_SPEC.md`](docs/PROJECT_SPEC.md) and the `reservoir-adq`
   epic (`bd show reservoir-adq`) for what's left.
@@ -1634,6 +1675,15 @@ push, server or `BGProcessingTask`.
   (`ReservoirUITests/XCUIApplication+TestHelpers.swift`), which sets
   `UITEST_DISABLE_WIDGET_PUBLISH=1` so the widget publisher is a no-op and a UI
   test never writes the real App Group snapshot or reloads widget timelines.
+- Ask Reservoir (9li): unit tests cover the dataset snapshot (rows, entries equal to `Entry.init`, budget facts equal
+  to the calculator), the validator (every period kind, year resolution, clamps, a DST zone), name matching,
+  the executor (parity with `CategorySpendCalculator.month`), answer wording, log redaction and the on-device-only
+  scan. The `iOS 27` tests (`AskReservoirModelTests`, `AskReservoirIntentTests`) skip on older simulators; run them on an
+  iOS 27 simulator. The model's wording, Siri routing and the debug harness are manual on the phone. Manual checklist:
+  1. Settings > Ask Reservoir harness > Run catalog: read the accuracy figures against the spike go/no-go bar.
+  2. "Hey Siri, ask Reservoir", then a question: it is heard, answered aloud and shows the card.
+  3. Airplane mode: the same works.
+  4. Compare 10 spoken numbers with Spending by category and Today.
 - Month droplet (reservoir-kjk): unit tests cover `MonthDropletCalculator` and the identities with
   `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
   pages and check each page's stat row. Swipe slowly between the pages in portrait and landscape (no jump or clipping),
