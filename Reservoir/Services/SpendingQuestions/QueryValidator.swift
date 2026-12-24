@@ -8,7 +8,7 @@ enum QueryValidator {
     static let defaultLimit = 10
     static let maximumGroups = 2
 
-    private static let timeDimensions: Set<RawQuery.Dimension> = [.day, .weekday, .dayOfMonth, .weekOfMonth, .monthHalf, .month]
+    static let timeDimensions: Set<RawQuery.Dimension> = [.day, .weekday, .dayOfMonth, .weekOfMonth, .monthHalf, .month]
 
     static func validate(_ raw: RawQuery, in dataset: SpendingDataset) -> QueryValidation {
         guard raw.intent != .unsupported else { return .rejected(.unsupportedQuestion) }
@@ -92,51 +92,87 @@ enum QueryValidator {
     // MARK: - Names
 
     /// Fills the merchant, category and account filters; the rejection if a name matches nothing.
-    /// A merchant name that matches no merchant but does match a category (or the reverse) is used
-    /// as the other kind, unless that filter is already set.
+    /// A name that matches nothing as its own kind but matches another kind is used as that kind
+    /// (merchant to category or account, category or account to merchant), unless that field is
+    /// already set; `Clamp.nameKindSwapped` records it.
     private static func resolveNames(
         _ raw: RawQuery, dataset: SpendingDataset, into filters: inout ResolvedFilters, clamps: inout [Clamp]
     ) -> QueryRejection? {
         let merchants = merchantCandidates(dataset)
         let categories = categoryCandidates(dataset)
+        let accounts = accountCandidates(dataset)
         let merchantText = nonEmpty(raw.merchantText)
         let categoryText = nonEmpty(raw.categoryText)
-        var swapped = false
+        let accountText = nonEmpty(raw.accountText)
+        func matchMerchants(_ text: String) -> NameMatcher.Matches<String>? { NameMatcher.match(text, in: merchants) }
+        func matchAccounts(_ text: String) -> NameMatcher.Matches<String>? { NameMatcher.match(accountQuery(text), in: accounts) }
 
-        if let text = merchantText {
-            if let found = NameMatcher.match(text, in: merchants) {
-                filters.merchants = found.matches.map(\.name)
-                filters.merchantMatch = found.kind
-            } else if categoryText == nil, let found = NameMatcher.match(text, in: categories, useSynonyms: true) {
-                filters.categories = found.matches.map(\.value)
-                filters.categoryMatch = found.kind
-                swapped = true
-            } else {
-                return .nameNotFound(.merchant, text: text)
+        var merchantFound = merchantText.flatMap(matchMerchants)
+        var categoryFound = categoryText.flatMap { matchCategories($0, in: categories) }
+        var accountFound = accountText.flatMap(matchAccounts)
+        var movedOut: Set<QueryRejection.NameKind> = []
+
+        if let text = merchantText, merchantFound == nil {
+            if categoryText == nil, let found = matchCategories(text, in: categories) {
+                categoryFound = found
+                movedOut.insert(.merchant)
+            } else if accountText == nil, let found = matchAccounts(text) {
+                accountFound = found
+                movedOut.insert(.merchant)
             }
         }
-        if let text = categoryText {
-            if let found = NameMatcher.match(text, in: categories, useSynonyms: true) {
-                filters.categories = found.matches.map(\.value)
-                filters.categoryMatch = found.kind
-            } else if merchantText == nil, let found = NameMatcher.match(text, in: merchants) {
-                filters.merchants = found.matches.map(\.name)
-                filters.merchantMatch = found.kind
-                swapped = true
-            } else {
-                return .nameNotFound(.category, text: text)
-            }
+        if let text = categoryText, categoryFound == nil, merchantText == nil, let found = matchMerchants(text) {
+            merchantFound = found
+            movedOut.insert(.category)
         }
-        if swapped { clamps.append(.nameKindSwapped) }
-        if let text = nonEmpty(raw.accountText) {
-            guard let found = NameMatcher.match(accountQuery(text), in: accountCandidates(dataset)) else {
-                return .nameNotFound(.account, text: text)
-            }
+        if let text = accountText, accountFound == nil, merchantText == nil, let found = matchMerchants(text) {
+            merchantFound = found
+            movedOut.insert(.account)
+        }
+
+        if let text = merchantText, merchantFound == nil, !movedOut.contains(.merchant) { return .nameNotFound(.merchant, text: text) }
+        if let text = categoryText, categoryFound == nil, !movedOut.contains(.category) { return .nameNotFound(.category, text: text) }
+        if let text = accountText, accountFound == nil, !movedOut.contains(.account) { return .nameNotFound(.account, text: text) }
+        if !movedOut.isEmpty { clamps.append(.nameKindSwapped) }
+
+        if let found = merchantFound {
+            filters.merchants = found.matches.map(\.name)
+            filters.merchantMatch = found.kind
+        }
+        if let found = categoryFound {
+            filters.categories = found.matches.map(\.value)
+            filters.categoryMatch = found.kind
+        }
+        if let found = accountFound {
             filters.accountIDs = found.matches.map(\.value)
             filters.accountNames = found.matches.map(\.name)
             filters.accountMatch = found.kind
         }
         return nil
+    }
+
+    /// The categories a spoken name means. Unless the whole text is a category's exact name, "food,
+    /// drink" or "gas and groceries" is split into parts that must each match, and the filter is
+    /// their union; if a part matches nothing there is no match (a whole-text "contains"
+    /// match would otherwise swallow all but one of the parts).
+    private static func matchCategories(
+        _ text: String, in candidates: [(name: String, value: ResolvedFilters.CategoryMatch)]
+    ) -> NameMatcher.Matches<ResolvedFilters.CategoryMatch>? {
+        let whole = NameMatcher.match(text, in: candidates, useSynonyms: true)
+        if whole?.kind == .exact { return whole }
+        let parts = text.replacingOccurrences(of: "&", with: ",").replacingOccurrences(of: "/", with: ",")
+            .replacingOccurrences(of: " and ", with: ",", options: .caseInsensitive)
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard parts.count > 1 else { return whole }
+        var all: [NameMatcher.Match<ResolvedFilters.CategoryMatch>] = []
+        var weakest = NameMatcher.Kind.exact
+        for part in parts {
+            guard let found = NameMatcher.match(part, in: candidates, useSynonyms: true) else { return nil }
+            all.append(contentsOf: found.matches)
+            weakest = max(weakest, found.kind)
+        }
+        var seen = Set<NameMatcher.Match<ResolvedFilters.CategoryMatch>>()
+        return NameMatcher.Matches(matches: all.filter { seen.insert($0).inserted }, kind: weakest)
     }
 
     private static func merchantCandidates(_ dataset: SpendingDataset) -> [(name: String, value: String)] {

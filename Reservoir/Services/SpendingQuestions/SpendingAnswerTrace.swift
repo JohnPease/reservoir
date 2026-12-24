@@ -23,6 +23,8 @@ struct SpendingAnswerTrace: Sendable {
     var outputTokens: Int?
     var schemaTokens: Int?
     var instructionTokens: Int?
+    /// The question held an explicit date that replaced the model's period.
+    var periodFromDate = false
 
     /// A trace that ends at a fixed line.
     static func fixed(_ answer: SpendingAnswer, failure: String, timings: Timings = Timings()) -> SpendingAnswerTrace {

@@ -1429,7 +1429,14 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   flags, and sort/limit outside a transactions list; weekdays are named ("tuesday") and mapped to 1-7 in Swift.
   `QueryValidator` uses a category word found in the merchant field (or the reverse) as the other kind and
   records `Clamp.nameKindSwapped`. The harness reports a second, end-to-end score taken from the validated
-  request (`endToEndScore` in the JSON: counts and field names only) next to the raw one.
+  request (`endToEndScore` in the JSON: counts and field names only) next to the raw one; budget questions are
+  scored on intent alone because the budget answer ignores every filter.
+- **Grounding.** `QuestionGrounding` ties every filter to the question's words in Swift: fixed/variable only with
+  bills/everyday-type words, amounts only with a digit, pending/manual only with their words, and an explicit
+  month-and-day (found with `NSDataDetector`, read from the matched text) replaces the model's period
+  (`periodFromDate` in the trace and log). A day pattern with no time grouping gets one from the question's
+  words. The validator also swaps merchant and account names, and splits "gas and groceries" into a union of
+  categories.
 
 ## Technical details
 

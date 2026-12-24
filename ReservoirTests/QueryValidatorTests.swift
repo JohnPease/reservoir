@@ -340,6 +340,44 @@ final class QueryValidatorTests: XCTestCase {
         )
     }
 
+    func test_aMerchantInTheAccountFieldAndAnAccountInTheMerchantFieldSwap() throws {
+        let account = try request(RawQuery(intent: .total, merchantText: "Amex"))
+        XCTAssertEqual(account.filters.accountIDs, ["acct2"])
+        XCTAssertTrue(account.filters.merchants.isEmpty)
+        XCTAssertTrue(account.clamps.contains(.nameKindSwapped))
+        let merchant = try request(RawQuery(intent: .total, accountText: "Netflix"))
+        XCTAssertEqual(merchant.filters.merchants, ["Netflix"])
+        XCTAssertTrue(merchant.filters.accountIDs.isEmpty)
+        XCTAssertTrue(merchant.clamps.contains(.nameKindSwapped))
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Amex", accountText: "Zzyzx")),
+            .rejected(.nameNotFound(.merchant, text: "Amex"))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Netflix", accountText: "Zzyzx")),
+            .rejected(.nameNotFound(.account, text: "Zzyzx"))
+        )
+    }
+
+    func test_severalCategoriesInOneTextAreTheirUnion() throws {
+        XCTAssertFalse(try request(RawQuery(intent: .total, categoryText: "food, drink")).filters.categories.isEmpty)
+        XCTAssertFalse(try request(RawQuery(intent: .total, categoryText: "food and drink")).filters.categories.isEmpty)
+        for text in ["groceries and gas", "gas & groceries", "gas/groceries"] {
+            let filters = try request(RawQuery(intent: .total, categoryText: text)).filters
+            XCTAssertGreaterThanOrEqual(filters.categories.count, 2, text)
+        }
+        let names = try request(RawQuery(intent: .total, categoryText: "groceries and gas")).filters.categories.map(\.name)
+        XCTAssertEqual(Set(names), ["Groceries", "Gas"])
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, categoryText: "groceries and yachts")),
+            .rejected(.nameNotFound(.category, text: "groceries and yachts"))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, categoryText: "yachts, boats")),
+            .rejected(.nameNotFound(.category, text: "yachts, boats"))
+        )
+    }
+
     func test_blankNamesAreIgnored() throws {
         XCTAssertTrue(try request(RawQuery(intent: .total, merchantText: "  ", categoryText: "")).filters.isEmpty)
     }

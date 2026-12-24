@@ -245,5 +245,14 @@ final class AskHarnessScoringTests: XCTestCase {
         )
         XCTAssertFalse(outcome.endToEndPassed)
     }
+
+    func test_aBudgetQuestionIsScoredOnIntentAloneEndToEnd() {
+        let expected = RawQueryExpectation(intent: .budget, period: P(.thisMonth), fixedVariable: nil, pendingOnly: false)
+        XCTAssertEqual(endToEnd(expected, RawQuery(
+            intent: .budget, period: P(.monthsAgo, monthsAgo: 3), merchantText: "Netflix", fixedVariable: .fixed, pendingOnly: true
+        )), [])
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .total)), ["intent"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .total, fixedVariable: .fixed), RawQuery(intent: .budget)), ["intent", "fixedVariable"])
+    }
 }
 #endif

@@ -64,31 +64,52 @@ struct QuerySpec {
 
 @available(iOS 27.0, *)
 extension QuerySpec {
-    /// The form as plain values, checked against the question it answers. A word outside the
+    /// The form as plain values, checked against the question it answers; see `grounded`.
+    func raw(question: String, calendar: Calendar = .current) -> RawQuery {
+        grounded(question: question, calendar: calendar).raw
+    }
+
+    /// The form as plain values, with every filter tied to the question's words. A word outside the
     /// allowed list (the guides should prevent this) falls back to the safest meaning rather than
-    /// failing: `unsupported` for the intent, no value elsewhere. Fields the model fills in when
-    /// nothing asked for them are dropped: `false` flags, sort and limit outside a list, and names
-    /// that are empty, placeholders, or not in the question.
-    func raw(question: String) -> RawQuery {
+    /// failing: `unsupported` for the intent, no value elsewhere. Dropped as ungrounded: `false`
+    /// flags, pending or manual without their words, fixed/variable without bills or everyday, amounts
+    /// in a question with no digit, sort and limit outside a list, and names the question does not
+    /// contain. An explicit date in the question replaces the period (`periodFromDate`), and a day
+    /// pattern with no time grouping gets one from the question's words.
+    func grounded(question: String, calendar: Calendar = .current) -> (raw: RawQuery, periodFromDate: Bool) {
         let intent = RawQuery.Intent(rawValue: intent) ?? .unsupported
-        return RawQuery(
+        let hasNumber = QuestionGrounding.mentionsNumber(question)
+        var groups = (groupBy ?? []).compactMap(RawQuery.Dimension.init(rawValue:))
+        if intent == .dayPattern, !groups.contains(where: QueryValidator.timeDimensions.contains) {
+            groups = [QuestionGrounding.dayPatternDimension(question)]
+        }
+        var period = period?.raw
+        var periodFromDate = false
+        if let day = QuestionGrounding.explicitDay(in: question, calendar: calendar),
+           !(period?.kind == .namedDay && period?.month == day.month && period?.day == day.day) {
+            period = RawQuery.Period(.namedDay, month: day.month, day: day.day)
+            periodFromDate = true
+        }
+        let raw = RawQuery(
             intent: intent,
             metric: metric.flatMap(RawQuery.Metric.init(rawValue:)),
-            period: period?.raw,
+            period: period,
             comparePeriod: comparePeriod?.raw,
-            groupBy: (groupBy ?? []).compactMap(RawQuery.Dimension.init(rawValue:)),
+            groupBy: groups,
             merchantText: Self.name(merchantText, in: question),
             categoryText: Self.name(categoryText, in: question),
             accountText: Self.name(accountText, in: question),
-            fixedVariable: fixedVariable.flatMap(RawQuery.FixedVariable.init(rawValue:)),
-            approximateAmount: approximateAmount,
-            minAmount: minAmount,
-            maxAmount: maxAmount,
-            pendingOnly: pendingOnly == true ? true : nil,
-            manualOnly: manualOnly == true ? true : nil,
+            fixedVariable: QuestionGrounding.mentionsFixedVariable(question)
+                ? fixedVariable.flatMap(RawQuery.FixedVariable.init(rawValue:)) : nil,
+            approximateAmount: hasNumber ? approximateAmount : nil,
+            minAmount: hasNumber ? minAmount : nil,
+            maxAmount: hasNumber ? maxAmount : nil,
+            pendingOnly: pendingOnly == true && QuestionGrounding.mentionsPending(question) ? true : nil,
+            manualOnly: manualOnly == true && QuestionGrounding.mentionsManual(question) ? true : nil,
             limit: intent == .transactions ? limit : nil,
             sort: intent == .transactions ? sort.flatMap(RawQuery.Sort.init(rawValue:)) : nil
         )
+        return (raw, periodFromDate)
     }
 
     /// Words the model writes instead of leaving a name field absent.

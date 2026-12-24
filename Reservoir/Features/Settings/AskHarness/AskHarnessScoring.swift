@@ -127,6 +127,9 @@ enum HarnessScoring {
             if !accepted.contains(where: { word in resolved.contains { namesAgree(word, $0) } }) { found.append(field) }
         }
         check("intent", expected.intent, request.intent)
+        // The budget answer reads only the budget (`SpendingQueryExecutor` returns it without looking
+        // at the period, names or filters), so nothing else the model set can change it.
+        if expected.intent == .budget { return found }
         check("metric", expected.metric, request.metric)
         checkPeriod("period", expected.period, request.period)
         checkPeriod("comparePeriod", expected.comparePeriod, request.comparePeriod)

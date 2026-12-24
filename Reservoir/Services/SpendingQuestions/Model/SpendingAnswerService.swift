@@ -25,11 +25,12 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         Intent, use when the question:
         total: asks for one amount.
         breakdown: asks where money went, what took the most or the bulk of it ("the most on" is a \
-        breakdown by category, "who" or "which stores" by merchant), or for a split.
+        breakdown by category, "who" or "which stores" by merchant, "which card" by account), or for a split.
         compare: sets one period against another. period is the one named first.
-        transactions: asks to list purchases, biggest or pending ones.
+        transactions: says show, list, what did I buy, which purchases, or asks for biggest or pending ones.
         lastPurchase: asks when something was last paid, or what a recurring bill costs.
-        dayPattern: asks which half, week, day of the month or day of the week spending peaks.
+        dayPattern: asks which half, week, day of the month or day of the week spending peaks; groupBy \
+        monthHalf, weekOfMonth, dayOfMonth or weekday, always.
         budget: asks if on track, going over, how much is left or can be spent today, whether the \
         budget was hit, or how to get back on track.
         unsupported: is not about spending or the budget.
@@ -57,7 +58,7 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         "How many Uber rides this week?" total, metric count, thisWeek, merchantText Uber
         "Where did the bulk of my cash end up in May?" breakdown, namedMonth 5, groupBy category
         "Which shops took the most this week?" breakdown, thisWeek, groupBy merchant
-        "Was July pricier than June?" compare, namedMonth 7, comparePeriod namedMonth 6
+        "List everything I got at Costco last week" transactions, lastWeek, merchantText Costco
         "This week compared with last week" compare, thisWeek, comparePeriod lastWeek
         "Show my priciest purchases on Friday" transactions, weekdayAgo friday, sort largestFirst
         "When did I last pay Hulu?" lastPurchase, merchantText Hulu
@@ -138,7 +139,8 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         trace.schemaTokens = await schemaTokens(model)
         trace.instructionTokens = await instructionTokens(model)
 
-        let raw = spec.raw(question: question)
+        let (raw, periodFromDate) = spec.grounded(question: question, calendar: .current)
+        trace.periodFromDate = periodFromDate
         trace.raw = raw
         let validation = QueryValidator.validate(raw, in: dataset)
         trace.validation = validation
@@ -200,7 +202,8 @@ final class LiveSpendingAnswerService: SpendingAnswering {
             | build=\(timings.datasetBuild.seconds, format: .fixed(precision: 2), privacy: .public)s \
             model=\(timings.model.seconds, format: .fixed(precision: 2), privacy: .public)s \
             execute=\(timings.execute.seconds, format: .fixed(precision: 3), privacy: .public)s \
-            tokens in=\(trace.inputTokens ?? -1, privacy: .public) out=\(trace.outputTokens ?? -1, privacy: .public)
+            tokens in=\(trace.inputTokens ?? -1, privacy: .public) out=\(trace.outputTokens ?? -1, privacy: .public) \
+            periodFromDate=\(trace.periodFromDate, privacy: .public)
             """)
     }
 

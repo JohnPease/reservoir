@@ -23,7 +23,7 @@ final class AskReservoirModelTests: XCTestCase {
             merchantText: "Starbucks", categoryText: "coffee", accountText: "Chase", fixedVariable: "fixed",
             approximateAmount: 84, minAmount: 1, maxAmount: 90, pendingOnly: true, manualOnly: false, limit: 3, sort: "newestFirst"
         )
-        XCTAssertEqual(spec.raw(question: "Starbucks coffee on my Chase card"), RawQuery(
+        XCTAssertEqual(spec.raw(question: "List Starbucks coffee pending bills over $1 on my Chase card"), RawQuery(
             intent: .transactions, metric: .sum,
             period: .init(.monthsAgo, monthsAgo: 1), comparePeriod: .init(.namedMonth, month: 10),
             groupBy: [.category, .account],
@@ -106,7 +106,7 @@ final class AskReservoirModelTests: XCTestCase {
         let raw = QuerySpec(intent: "total", pendingOnly: false, manualOnly: false).raw(question: "x")
         XCTAssertNil(raw.pendingOnly)
         XCTAssertNil(raw.manualOnly)
-        let set = QuerySpec(intent: "total", pendingOnly: true, manualOnly: true).raw(question: "x")
+        let set = QuerySpec(intent: "total", pendingOnly: true, manualOnly: true).raw(question: "pending ones I added by hand")
         XCTAssertEqual(set.pendingOnly, true)
         XCTAssertEqual(set.manualOnly, true)
     }
@@ -150,6 +150,56 @@ final class AskReservoirModelTests: XCTestCase {
         XCTAssertTrue(Service.instructions.contains("Never add a name the question does not"))
         XCTAssertTrue(Service.instructions.contains("period is the one named first"))
         XCTAssertTrue(Service.instructions.contains("namedDay with month and day"))
+    }
+
+    func test_filtersWithoutTheirWordsInTheQuestionAreDropped() {
+        let spec = QuerySpec(
+            intent: "total", fixedVariable: "fixed", approximateAmount: 84, minAmount: 10, maxAmount: 90,
+            pendingOnly: true, manualOnly: true
+        )
+        let bare = spec.raw(question: "How much did I spend yesterday?")
+        XCTAssertNil(bare.fixedVariable)
+        XCTAssertNil(bare.approximateAmount)
+        XCTAssertNil(bare.minAmount)
+        XCTAssertNil(bare.maxAmount)
+        XCTAssertNil(bare.pendingOnly)
+        XCTAssertNil(bare.manualOnly)
+        let asked = spec.raw(question: "Pending bills over $10 I added by hand, about 84")
+        XCTAssertEqual(asked.fixedVariable, .fixed)
+        XCTAssertEqual(asked.approximateAmount, 84)
+        XCTAssertEqual(asked.minAmount, 10)
+        XCTAssertEqual(asked.maxAmount, 90)
+        XCTAssertEqual(asked.pendingOnly, true)
+        XCTAssertEqual(asked.manualOnly, true)
+    }
+
+    func test_anExplicitDateOverridesTheModelsPeriod() {
+        let utc = SpendingTestSupport.utc
+        let wrong = QuerySpec(intent: "total", period: .init(kind: "monthsAgo", monthsAgo: 1))
+        let result = wrong.grounded(question: "What did I spend on December 3rd?", calendar: utc)
+        XCTAssertEqual(result.raw.period, RawQuery.Period(.namedDay, month: 12, day: 3))
+        XCTAssertTrue(result.periodFromDate)
+        let right = QuerySpec(intent: "total", period: .init(kind: "namedDay", month: 12, day: 3))
+        XCTAssertFalse(right.grounded(question: "the 3rd of December", calendar: utc).periodFromDate)
+        let plain = wrong.grounded(question: "How much last month?", calendar: utc)
+        XCTAssertEqual(plain.raw.period, RawQuery.Period(.monthsAgo, monthsAgo: 1))
+        XCTAssertFalse(plain.periodFromDate)
+        XCTAssertEqual(QuerySpec(intent: "total").grounded(question: "spending on 4/9", calendar: utc).raw.period,
+                       RawQuery.Period(.namedDay, month: 4, day: 9))
+    }
+
+    func test_aDayPatternWithoutATimeGroupingGetsOneFromTheQuestion() {
+        func groups(_ question: String, _ given: [String]? = nil) -> [RawQuery.Dimension] {
+            QuerySpec(intent: "dayPattern", groupBy: given).raw(question: question).groupBy
+        }
+        XCTAssertEqual(groups("first or second half of the month?"), [.monthHalf])
+        XCTAssertEqual(groups("Which week of the month is priciest?"), [.weekOfMonth])
+        XCTAssertEqual(groups("Which days of the month?"), [.dayOfMonth])
+        XCTAssertEqual(groups("Which day of the week?"), [.weekday])
+        XCTAssertEqual(groups("Do I spend more on Fridays?"), [.weekday])
+        XCTAssertEqual(groups("When do I spend?", ["category"]), [.weekday])
+        XCTAssertEqual(groups("anything", ["monthHalf"]), [.monthHalf])
+        XCTAssertEqual(QuerySpec(intent: "breakdown").raw(question: "which half").groupBy, [])
     }
 
     func test_theFormListsEveryAllowedIntentAndPeriod() {
