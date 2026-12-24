@@ -1,0 +1,347 @@
+import XCTest
+@testable import Reservoir
+
+final class QueryValidatorTests: XCTestCase {
+    private typealias Support = SpendingTestSupport
+    private typealias P = RawQuery.Period
+
+    private let dataset = Support.dataset()
+
+    private func date(_ month: Int, _ day: Int, year: Int = 2026, hour: Int = 0) -> Date {
+        Support.date(year, month, day, hour: hour)
+    }
+
+    private func validate(_ raw: RawQuery, in dataset: SpendingDataset? = nil) -> QueryValidation {
+        QueryValidator.validate(raw, in: dataset ?? self.dataset)
+    }
+
+    private func request(_ raw: RawQuery, in dataset: SpendingDataset? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> QueryRequest {
+        guard case .valid(let request) = validate(raw, in: dataset) else {
+            XCTFail("expected a valid request", file: file, line: line)
+            throw XCTSkip("rejected")
+        }
+        return request
+    }
+
+    private func period(_ period: P, now: Date? = nil, calendar: Calendar = Support.utc, file: StaticString = #filePath, line: UInt = #line) throws -> ResolvedPeriod {
+        let data = Support.dataset(now: now ?? Support.now, calendar: calendar)
+        return try request(RawQuery(intent: .total, period: period), in: data, file: file, line: line).period
+    }
+
+    // MARK: Period kinds
+
+    func test_thisMonthAndSinceMonthStartAreTheMonthInProgress() throws {
+        for kind in [RawQuery.PeriodKind.thisMonth, .sinceMonthStart] {
+            let resolved = try period(P(kind))
+            XCTAssertEqual(resolved.start, date(12, 1))
+            XCTAssertEqual(resolved.end, date(1, 1, year: 2027))
+            XCTAssertTrue(resolved.isInProgress)
+        }
+    }
+
+    func test_monthsAgo() throws {
+        let last = try period(P(.monthsAgo, monthsAgo: 1))
+        XCTAssertEqual(last.start, date(11, 1))
+        XCTAssertEqual(last.end, date(12, 1))
+        XCTAssertFalse(last.isInProgress)
+        XCTAssertTrue(try period(P(.monthsAgo, monthsAgo: 0)).isInProgress)
+        XCTAssertEqual(try period(P(.monthsAgo)).start, date(11, 1), "no number means last month")
+    }
+
+    func test_namedMonthIsTheMostRecentOneThatHasStarted() throws {
+        XCTAssertEqual(try period(P(.namedMonth, month: 10)).start, date(10, 1))
+        let current = try period(P(.namedMonth, month: 12))
+        XCTAssertEqual(current.start, date(12, 1))
+        XCTAssertTrue(current.isInProgress)
+        // Asking in January about December means last year's December.
+        let january = Support.date(2027, 1, 10)
+        XCTAssertEqual(try period(P(.namedMonth, month: 12), now: january).start, date(12, 1))
+        // And about next month means last year's.
+        XCTAssertEqual(try period(P(.namedMonth, month: 2), now: january).start, date(2, 1, year: 2026))
+    }
+
+    func test_todayAndYesterday() throws {
+        let today = try period(P(.today))
+        XCTAssertEqual(today.start, date(12, 15))
+        XCTAssertEqual(today.end, date(12, 16))
+        XCTAssertTrue(today.isInProgress)
+        let yesterday = try period(P(.yesterday))
+        XCTAssertEqual(yesterday.start, date(12, 14))
+        XCTAssertEqual(yesterday.end, date(12, 15))
+        XCTAssertFalse(yesterday.isInProgress)
+    }
+
+    func test_namedDayIsTheMostRecentOneOnOrBeforeToday() throws {
+        XCTAssertEqual(try period(P(.namedDay, month: 12, day: 3)).start, date(12, 3))
+        XCTAssertEqual(try period(P(.namedDay, month: 12, day: 15)).start, date(12, 15), "today itself counts")
+        XCTAssertEqual(try period(P(.namedDay, month: 12, day: 20)).start, date(12, 20, year: 2025), "later this year means last year")
+        let january = Support.date(2027, 1, 10)
+        XCTAssertEqual(try period(P(.namedDay, month: 1, day: 5), now: january).start, date(1, 5, year: 2027))
+        XCTAssertEqual(try period(P(.namedDay, month: 1, day: 15), now: january).start, date(1, 15, year: 2026))
+    }
+
+    func test_weekdayAgoIsTheMostRecentPastOne() throws {
+        // Today is a Tuesday (weekday 3).
+        XCTAssertEqual(try period(P(.weekdayAgo, weekday: 7)).start, date(12, 12), "Saturday")
+        XCTAssertEqual(try period(P(.weekdayAgo, weekday: 4)).start, date(12, 9), "Wednesday")
+        XCTAssertEqual(try period(P(.weekdayAgo, weekday: 3)).start, date(12, 8), "Tuesday means a week ago, not today")
+    }
+
+    func test_weeks() throws {
+        let this = try period(P(.thisWeek))
+        XCTAssertEqual(this.start, date(12, 13))
+        XCTAssertEqual(this.end, date(12, 20))
+        XCTAssertTrue(this.isInProgress)
+        let last = try period(P(.lastWeek))
+        XCTAssertEqual(last.start, date(12, 6))
+        XCTAssertEqual(last.end, date(12, 13))
+    }
+
+    func test_lastNDaysEndsTodayInclusive() throws {
+        let week = try period(P(.lastNDays, nDays: 7))
+        XCTAssertEqual(week.start, date(12, 9))
+        XCTAssertEqual(week.end, date(12, 16))
+        XCTAssertEqual(try period(P(.lastNDays)).start, date(12, 9), "no number means seven days")
+    }
+
+    // MARK: Rejections
+
+    func test_impossibleDatesAreRejected() {
+        for bad in [P(.namedMonth, month: 13), P(.namedMonth), P(.namedDay, month: 2, day: 31), P(.namedDay, month: 2),
+                    P(.namedDay, month: 4, day: 31), P(.namedDay, month: 0, day: 5), P(.weekdayAgo, weekday: 8), P(.weekdayAgo)] {
+            XCTAssertEqual(validate(RawQuery(intent: .total, period: bad)), .rejected(.impossibleDate), "\(bad)")
+        }
+    }
+
+    func test_aFuturePeriodIsRejected() {
+        XCTAssertEqual(validate(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: -1))), .rejected(.futurePeriod))
+    }
+
+    func test_comparePeriodProblemsAreRejectedToo() {
+        let raw = RawQuery(intent: .compare, period: P(.thisMonth), comparePeriod: P(.namedMonth, month: 14))
+        XCTAssertEqual(validate(raw), .rejected(.impossibleDate))
+    }
+
+    func test_unsupportedQuestionIsRejected() {
+        XCTAssertEqual(validate(RawQuery(intent: .unsupported)), .rejected(.unsupportedQuestion))
+    }
+
+    // MARK: Clamps
+
+    func test_missingPeriodDefaultsToThisMonthAndSaysSo() throws {
+        let request = try request(RawQuery(intent: .total))
+        XCTAssertEqual(request.period.kind, .thisMonth)
+        XCTAssertEqual(request.clamps, [.periodDefaulted])
+    }
+
+    func test_budgetQuestionsNeedNoPeriodAndNoNames() throws {
+        let request = try request(RawQuery(intent: .budget, merchantText: "no such merchant"))
+        XCTAssertEqual(request.clamps, [])
+        XCTAssertTrue(request.filters.isEmpty)
+    }
+
+    func test_numbersOutsideTheirRangeAreMovedToTheEdge() throws {
+        let months = try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 99)))
+        XCTAssertEqual(months.period.start, date(1, 1, year: 2025))
+        XCTAssertTrue(months.clamps.contains(.numberLimited))
+        let days = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 500)))
+        XCTAssertEqual(days.period.start, date(9, 17), "90 days ending December 15")
+        XCTAssertTrue(days.clamps.contains(.numberLimited))
+        let none = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 0)))
+        XCTAssertEqual(none.period.start, date(12, 15))
+    }
+
+    func test_aPeriodBeforeTheDataStartsRecordsWhereTheDataBegins() throws {
+        let request = try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 8)))
+        XCTAssertEqual(request.period.start, date(4, 1), "the period itself is unchanged")
+        XCTAssertTrue(request.clamps.contains(.startedAtEarliestData(date(6, 3))))
+    }
+
+    func test_aPeriodWithinTheDataRecordsNoClamp() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 1))).clamps, [])
+    }
+
+    func test_aDateBeyondTwentyFourMonthsIsCutToTheWindow() throws {
+        let old = Support.row(1, 5, 10, "Old", year: 2023)
+        let data = Support.dataset(Support.sampleRows + [old])
+        let request = try request(RawQuery(intent: .total, period: P(.namedDay, month: 2, day: 29)), in: data)
+        XCTAssertTrue(request.clamps.contains(.limitedTo24Months))
+        XCTAssertEqual(request.period.start, date(1, 1, year: 2025))
+        XCTAssertTrue(request.period.isEmpty)
+    }
+
+    func test_minAndMaxAreSwappedWhenReversed() throws {
+        let request = try request(RawQuery(intent: .transactions, minAmount: 50, maxAmount: 10))
+        XCTAssertEqual(request.filters.minAmount, 10)
+        XCTAssertEqual(request.filters.maxAmount, 50)
+        XCTAssertTrue(request.clamps.contains(.amountRangeSwapped))
+        let ordered = try self.request(RawQuery(intent: .transactions, minAmount: 10.456, maxAmount: 50))
+        XCTAssertEqual(ordered.filters.minAmount, Decimal(string: "10.46"))
+        XCTAssertFalse(ordered.clamps.contains(.amountRangeSwapped))
+    }
+
+    func test_limitIsKeptBetweenOneAndTen() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .transactions)).limit, 10)
+        XCTAssertEqual(try request(RawQuery(intent: .transactions, limit: 3)).limit, 3)
+        let high = try request(RawQuery(intent: .transactions, limit: 50))
+        XCTAssertEqual(high.limit, 10)
+        XCTAssertTrue(high.clamps.contains(.limitChanged(from: 50, to: 10)))
+        let low = try request(RawQuery(intent: .transactions, limit: 0))
+        XCTAssertEqual(low.limit, 1)
+        XCTAssertTrue(low.clamps.contains(.limitChanged(from: 0, to: 1)))
+    }
+
+    func test_sortDefaultsToLargestExceptForLastPurchase() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .transactions)).sort, .largestFirst)
+        XCTAssertEqual(try request(RawQuery(intent: .lastPurchase)).sort, .newestFirst)
+        XCTAssertEqual(try request(RawQuery(intent: .transactions, sort: .oldestFirst)).sort, .oldestFirst)
+    }
+
+    func test_metricDefaultsToSum() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .total)).metric, .sum)
+        XCTAssertEqual(try request(RawQuery(intent: .total, metric: .count)).metric, .count)
+    }
+
+    // MARK: Group by
+
+    func test_groupByIsDroppedWhenItDoesNotFitTheIntent() throws {
+        for intent in [RawQuery.Intent.total, .transactions, .lastPurchase, .budget] {
+            let request = try request(RawQuery(intent: intent, groupBy: [.category]))
+            XCTAssertEqual(request.groupBy, [], "\(intent)")
+            XCTAssertTrue(request.clamps.contains(.groupByDropped), "\(intent)")
+        }
+    }
+
+    func test_breakdownKeepsUpToTwoDistinctDimensions() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .breakdown, groupBy: [.category, .account])).groupBy, [.category, .account])
+        let many = try request(RawQuery(intent: .breakdown, groupBy: [.category, .category, .merchant, .account]))
+        XCTAssertEqual(many.groupBy, [.category, .merchant])
+        XCTAssertTrue(many.clamps.contains(.groupByDropped))
+    }
+
+    func test_breakdownKeepsTimeDimensions() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .breakdown, groupBy: [.month])).groupBy, [.month])
+    }
+
+    func test_breakdownAndCompareDefaultToCategoryAndCompareDropsTimeDimensions() throws {
+        let none = try request(RawQuery(intent: .breakdown))
+        XCTAssertEqual(none.groupBy, [.category])
+        XCTAssertEqual(none.clamps, [.periodDefaulted, .groupByDefaulted])
+        let time = try request(RawQuery(intent: .compare, groupBy: [.weekday]))
+        XCTAssertEqual(time.groupBy, [.category])
+        XCTAssertTrue(time.clamps.contains(.groupByDropped))
+    }
+
+    func test_dayPatternKeepsOnlyTimeDimensions() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .dayPattern, groupBy: [.monthHalf, .category])).groupBy, [.monthHalf])
+        XCTAssertEqual(try request(RawQuery(intent: .dayPattern)).groupBy, [.weekday])
+    }
+
+    // MARK: Compare period
+
+    func test_comparePeriodDefaultsToTheSameDaysOfTheMonthBefore() throws {
+        let request = try request(RawQuery(intent: .compare, period: P(.thisMonth)))
+        let compare = try XCTUnwrap(request.comparePeriod)
+        XCTAssertEqual(compare.start, date(11, 1))
+        XCTAssertEqual(compare.end, date(11, 16), "November 1 through 15, like December so far")
+        XCTAssertTrue(compare.isSameDaysSlice)
+        XCTAssertFalse(compare.isInProgress)
+    }
+
+    func test_comparePeriodForACompleteMonthIsTheWholeMonthBefore() throws {
+        let compare = try XCTUnwrap(try request(RawQuery(intent: .compare, period: P(.monthsAgo, monthsAgo: 1))).comparePeriod)
+        XCTAssertEqual(compare.start, date(10, 1))
+        XCTAssertEqual(compare.end, date(11, 1))
+        XCTAssertFalse(compare.isSameDaysSlice)
+    }
+
+    func test_comparePeriodOnTheLastDayOfAMonthIsTheWholeMonthBefore() throws {
+        let data = Support.dataset(now: Support.date(2026, 12, 31))
+        let compare = try XCTUnwrap(try request(RawQuery(intent: .compare, period: P(.thisMonth)), in: data).comparePeriod)
+        XCTAssertEqual(compare.end, date(12, 1), "31 days of December against all 30 of November")
+        XCTAssertFalse(compare.isSameDaysSlice)
+    }
+
+    func test_comparePeriodIsTheSameShapeForOtherPeriods() throws {
+        func compare(_ period: P) throws -> ResolvedPeriod {
+            try XCTUnwrap(try request(RawQuery(intent: .compare, period: period)).comparePeriod)
+        }
+        let week = try compare(P(.thisWeek))
+        XCTAssertEqual(week.start, date(12, 6))
+        XCTAssertEqual(week.end, date(12, 9), "Sunday through Tuesday of the week before")
+        XCTAssertTrue(week.isSameDaysSlice)
+        let lastWeek = try compare(P(.lastWeek))
+        XCTAssertEqual(lastWeek.start, date(11, 29))
+        XCTAssertEqual(lastWeek.end, date(12, 6))
+        XCTAssertEqual(try compare(P(.yesterday)).start, date(12, 13))
+        XCTAssertEqual(try compare(P(.today)).start, date(12, 14))
+        let days = try compare(P(.lastNDays, nDays: 7))
+        XCTAssertEqual(days.start, date(12, 2))
+        XCTAssertEqual(days.end, date(12, 9))
+    }
+
+    func test_anExplicitComparePeriodIsResolvedLikeAnyOther() throws {
+        let raw = RawQuery(intent: .compare, period: P(.namedMonth, month: 11), comparePeriod: P(.namedMonth, month: 10))
+        let request = try request(raw)
+        XCTAssertEqual(request.comparePeriod?.start, date(10, 1))
+        XCTAssertEqual(request.comparePeriod?.isSameDaysSlice, false)
+    }
+
+    func test_nonCompareQuestionsHaveNoComparePeriod() throws {
+        XCTAssertNil(try request(RawQuery(intent: .total, period: P(.thisMonth), comparePeriod: P(.monthsAgo, monthsAgo: 1))).comparePeriod)
+    }
+
+    // MARK: Names
+
+    func test_namesAreMatchedToTheRealOnes() throws {
+        let raw = RawQuery(
+            intent: .total, period: P(.thisMonth), merchantText: "whole foods", categoryText: "coffee", accountText: "my Chase card"
+        )
+        let filters = try request(raw).filters
+        XCTAssertEqual(filters.merchants, ["Whole Foods"])
+        XCTAssertEqual(filters.merchantMatch, .exact)
+        XCTAssertEqual(filters.categories.map(\.name), ["Coffee"])
+        XCTAssertEqual(filters.categories.first?.detailed, "FOOD_AND_DRINK_COFFEE")
+        XCTAssertEqual(filters.accountIDs, ["acct1"])
+        XCTAssertEqual(filters.accountNames, ["Chase Freedom"])
+        XCTAssertEqual(filters.accountMatch, .prefix)
+    }
+
+    func test_aNameThatMatchesNothingIsRejectedWithWhatWasAsked() {
+        XCTAssertEqual(validate(RawQuery(intent: .total, merchantText: "Zzyzx")), .rejected(.nameNotFound(.merchant, text: "Zzyzx")))
+        XCTAssertEqual(validate(RawQuery(intent: .total, categoryText: "Yachts")), .rejected(.nameNotFound(.category, text: "Yachts")))
+        XCTAssertEqual(validate(RawQuery(intent: .total, accountText: "Wells")), .rejected(.nameNotFound(.account, text: "Wells")))
+    }
+
+    func test_blankNamesAreIgnored() throws {
+        XCTAssertTrue(try request(RawQuery(intent: .total, merchantText: "  ", categoryText: "")).filters.isEmpty)
+    }
+
+    func test_flagsAndFixedVariablePassThrough() throws {
+        let filters = try request(RawQuery(intent: .transactions, fixedVariable: .fixed, approximateAmount: 84, pendingOnly: true, manualOnly: true)).filters
+        XCTAssertEqual(filters.fixedVariable, .fixed)
+        XCTAssertEqual(filters.approximateAmount, 84)
+        XCTAssertTrue(filters.pendingOnly)
+        XCTAssertTrue(filters.manualOnly)
+        XCTAssertFalse(filters.isEmpty)
+    }
+
+    // MARK: Time zones
+
+    func test_aDayThatStartsAtOneAMBecauseOfDaylightSavingIsStillOneDay() throws {
+        // São Paulo moved its clocks forward at midnight on 2018-11-04, so that day began at 01:00.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        let now = calendar.date(from: DateComponents(year: 2018, month: 11, day: 15, hour: 12))!
+        let data = Support.dataset([], now: now, calendar: calendar)
+        let resolved = try request(RawQuery(intent: .total, period: P(.namedDay, month: 11, day: 4)), in: data).period
+        XCTAssertEqual(resolved.start, calendar.startOfDay(for: calendar.date(from: DateComponents(year: 2018, month: 11, day: 4, hour: 5))!))
+        XCTAssertEqual(calendar.component(.hour, from: resolved.start), 1)
+        XCTAssertEqual(resolved.end.timeIntervalSince(resolved.start), 23 * 3600)
+        let month = try request(RawQuery(intent: .total, period: P(.thisMonth)), in: data).period
+        XCTAssertEqual(calendar.component(.day, from: month.start), 1)
+        let compare = try XCTUnwrap(try request(RawQuery(intent: .compare, period: P(.thisMonth)), in: data).comparePeriod)
+        XCTAssertEqual(calendar.component(.month, from: compare.start), 10)
+        XCTAssertTrue(compare.isSameDaysSlice)
+    }
+}
