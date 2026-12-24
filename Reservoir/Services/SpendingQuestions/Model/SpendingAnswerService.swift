@@ -53,8 +53,7 @@ final class LiveSpendingAnswerService: SpendingAnswering {
     func run(_ question: String) async -> SpendingAnswerTrace {
         let clock = ContinuousClock()
         let started = clock.now
-        var trace = SpendingAnswerTrace.fixed(AnswerTemplates.storeUnavailable, failure: "none")
-        trace.failure = nil
+        var trace = SpendingAnswerTrace(answer: AnswerTemplates.storeUnavailable)
 
         let model = SystemLanguageModel.default
         if case .unavailable(let reason) = model.availability {
@@ -86,9 +85,9 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         } catch {
             trace.timings.model = clock.now - modelStart
             trace.timings.total = clock.now - started
-            let failure = Self.failure(for: error)
-            SpendingQueryLog.logger.error("model failed case=\(Self.name(of: error), privacy: .public)")
-            return .fixed(AnswerTemplates.modelFailure(failure), failure: Self.name(of: error), timings: trace.timings)
+            let (failure, name) = Self.classify(error)
+            SpendingQueryLog.logger.error("model failed case=\(name, privacy: .public)")
+            return .fixed(AnswerTemplates.modelFailure(failure), failure: name, timings: trace.timings)
         }
         trace.timings.model = clock.now - modelStart
         trace.schemaTokens = await schemaTokens(model)
@@ -159,35 +158,22 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         }
     }
 
-    static func failure(for error: Error) -> ModelFailure {
-        if error is DeadlineExceeded { return .timeout }
-        guard let error = error as? LanguageModelError else { return .other }
+    /// How a failure while the model filled the form is answered, and its case name for the log
+    /// (never the error's message, which can echo the prompt).
+    static func classify(_ error: Error) -> (failure: ModelFailure, name: String) {
+        if error is DeadlineExceeded { return (.timeout, "deadline") }
+        guard let error = error as? LanguageModelError else { return (.other, "other") }
         switch error {
-        case .contextSizeExceeded: return .contextTooLarge
-        case .guardrailViolation, .refusal: return .guardrailOrRefusal
-        case .rateLimited: return .rateLimited
-        case .unsupportedLanguageOrLocale: return .unsupportedLanguage
-        case .timeout: return .timeout
-        case .unsupportedCapability, .unsupportedTranscriptContent, .unsupportedGenerationGuide: return .other
-        @unknown default: return .other
-        }
-    }
-
-    /// The error's case, never its message (which can echo the prompt).
-    static func name(of error: Error) -> String {
-        if error is DeadlineExceeded { return "deadline" }
-        guard let error = error as? LanguageModelError else { return "other" }
-        switch error {
-        case .contextSizeExceeded: return "contextSizeExceeded"
-        case .rateLimited: return "rateLimited"
-        case .guardrailViolation: return "guardrailViolation"
-        case .refusal: return "refusal"
-        case .unsupportedCapability: return "unsupportedCapability"
-        case .unsupportedTranscriptContent: return "unsupportedTranscriptContent"
-        case .unsupportedGenerationGuide: return "unsupportedGenerationGuide"
-        case .unsupportedLanguageOrLocale: return "unsupportedLanguageOrLocale"
-        case .timeout: return "timeout"
-        @unknown default: return "unknownLanguageModelError"
+        case .contextSizeExceeded: return (.contextTooLarge, "contextSizeExceeded")
+        case .rateLimited: return (.rateLimited, "rateLimited")
+        case .guardrailViolation: return (.guardrailOrRefusal, "guardrailViolation")
+        case .refusal: return (.guardrailOrRefusal, "refusal")
+        case .unsupportedCapability: return (.other, "unsupportedCapability")
+        case .unsupportedTranscriptContent: return (.other, "unsupportedTranscriptContent")
+        case .unsupportedGenerationGuide: return (.other, "unsupportedGenerationGuide")
+        case .unsupportedLanguageOrLocale: return (.unsupportedLanguage, "unsupportedLanguageOrLocale")
+        case .timeout: return (.timeout, "timeout")
+        @unknown default: return (.other, "unknownLanguageModelError")
         }
     }
 }
