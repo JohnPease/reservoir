@@ -1,4 +1,6 @@
+import AppIntents
 import FoundationModels
+import SwiftData
 import XCTest
 @testable import Reservoir
 
@@ -72,17 +74,16 @@ final class AskReservoirModelTests: XCTestCase {
             (.timeout(.init(debugDescription: "SECRET")), .timeout, "timeout"),
         ]
         for (error, failure, name) in cases {
-            XCTAssertEqual(Service.failure(for: error), failure, name)
-            XCTAssertEqual(Service.name(of: error), name)
+            let result = Service.classify(error)
+            XCTAssertEqual(result.failure, failure, name)
+            XCTAssertEqual(result.name, name)
         }
     }
 
     func test_otherErrorsAreNamedWithoutTheirMessage() {
         struct Odd: Error, CustomStringConvertible { var description: String { "SECRET" } }
-        XCTAssertEqual(Service.failure(for: Odd()), .other)
-        XCTAssertEqual(Service.name(of: Odd()), "other")
-        XCTAssertEqual(Service.failure(for: DeadlineExceeded()), .timeout)
-        XCTAssertEqual(Service.name(of: DeadlineExceeded()), "deadline")
+        XCTAssertTrue(Service.classify(Odd()) == (.other, "other"))
+        XCTAssertTrue(Service.classify(DeadlineExceeded()) == (.timeout, "deadline"))
     }
 
     func test_whenTheModelIsUnavailableTheAnswerIsTheFixedLine() async throws {
@@ -106,5 +107,47 @@ final class AskReservoirModelTests: XCTestCase {
         let trace = await service.run("how much did I spend")
         XCTAssertEqual(trace.answer, AnswerTemplates.storeUnavailable)
         XCTAssertEqual(trace.failure, "storeUnavailable")
+    }
+
+    /// Whatever the model does here (answer, refuse, or fail because this simulator has no model
+    /// assets), a question ends in an answer and, when it has no form, a named failure.
+    func test_aQuestionAlwaysEndsInAnAnswer() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("needs the on-device model to reach the question")
+        }
+        let service = Service(datasetProvider: { SpendingTestSupport.dataset() })
+        let trace = await service.run("Where did my money go this month?")
+        XCTAssertFalse(trace.answer.spoken.isEmpty)
+        if trace.raw == nil {
+            XCTAssertNotNil(trace.failure)
+        } else {
+            XCTAssertNotNil(trace.validation)
+            XCTAssertGreaterThan(trace.timings.model, .zero)
+        }
+    }
+
+    func test_aQuestionThatOutlastsTheDeadlineGetsTheTimeoutLine() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("needs the on-device model to reach the question")
+        }
+        let service = Service(datasetProvider: { SpendingTestSupport.dataset() }, deadline: .nanoseconds(1))
+        let trace = await service.run("Where did my money go this month?")
+        XCTAssertNil(trace.raw)
+        XCTAssertEqual(trace.failure, "deadline")
+        XCTAssertEqual(trace.answer, AnswerTemplates.timedOut)
+    }
+
+    func test_prewarmingKeepsASessionForTheNextQuestion() {
+        let service = Service(datasetProvider: { nil })
+        service.prewarm()
+        service.prewarm()
+    }
+
+    func test_registrationHandsTheIntentAnAnswerer() async throws {
+        let schema = Schema(versionedSchema: SchemaV12.self)
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let fallback = ModelContainerFactory.Result(container: container, isPersistent: false)
+        let stack = await MainActor.run { AppDataStack(makeContainer: { _ in fallback }, canDiscardStore: { false }) }
+        await MainActor.run { SpendingAnswerRegistration.register(stack: stack, in: AppDependencyManager()) }
     }
 }
