@@ -1,0 +1,101 @@
+import Foundation
+
+/// How a resolved period is said aloud and titled on a card. The answer always states the dates
+/// it used, because the model, not the user, picked which occurrence of "Saturday" or "October".
+struct PeriodPhrase {
+    let calendar: Calendar
+    let now: Date
+
+    /// Fits after a verb: "so far this month", "in November", "last Saturday, December 20".
+    func inline(_ period: ResolvedPeriod) -> String {
+        switch period.kind {
+        case .thisMonth, .sinceMonthStart:
+            return "so far this month"
+        case .monthsAgo, .namedMonth:
+            return period.isInProgress ? "so far this month" : "in " + monthName(period.start)
+        case .today:
+            return "today"
+        case .yesterday:
+            return "yesterday"
+        case .weekdayAgo:
+            return "last " + dayName(period.start)
+        case .namedDay:
+            return "on " + dayName(period.start)
+        case .thisWeek:
+            return "so far this week"
+        case .lastWeek:
+            return "last week"
+        case .lastNDays:
+            return "in the last \(dayCount(period)) days"
+        }
+    }
+
+    /// The first words of a sentence: "So far this month", "In November".
+    func leading(_ period: ResolvedPeriod) -> String {
+        let text = inline(period)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// A card heading: "This month so far", "November", "Last Saturday, December 20".
+    func title(_ period: ResolvedPeriod) -> String {
+        switch period.kind {
+        case .thisMonth, .sinceMonthStart:
+            return "This month so far"
+        case .monthsAgo, .namedMonth:
+            return period.isInProgress ? "This month so far" : monthName(period.start)
+        case .today:
+            return "Today"
+        case .yesterday:
+            return "Yesterday"
+        case .weekdayAgo:
+            return "Last " + dayName(period.start)
+        case .namedDay:
+            return dayName(period.start)
+        case .thisWeek:
+            return "This week so far"
+        case .lastWeek:
+            return "Last week"
+        case .lastNDays:
+            return "Last \(dayCount(period)) days"
+        }
+    }
+
+    /// A period used as the other side of a comparison: "November", "the same days of November",
+    /// "the previous 14 days".
+    func comparisonName(_ period: ResolvedPeriod) -> String {
+        let name: String
+        switch period.kind {
+        case .thisMonth, .sinceMonthStart, .monthsAgo, .namedMonth:
+            name = monthName(period.start)
+        case .thisWeek:
+            name = "this week"
+        case .lastWeek:
+            name = "the week before"
+        case .today, .yesterday, .namedDay, .weekdayAgo:
+            name = dayName(period.start)
+        case .lastNDays:
+            name = "the previous \(dayCount(period)) days"
+        }
+        return period.isSameDaysSlice ? "the same days of " + name : name
+    }
+
+    /// "November", with the year when it is not this year.
+    func monthName(_ date: Date) -> String {
+        let name = BudgetSummaryCalculator.formatted(date, "MMMM", calendar: calendar)
+        return isThisYear(date) ? name : name + " " + BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar)
+    }
+
+    /// "Saturday, December 20", with the year when it is not this year.
+    func dayName(_ date: Date) -> String {
+        let name = BudgetSummaryCalculator.formatted(date, "EEEE, MMMM d", calendar: calendar)
+        return isThisYear(date) ? name : name + ", " + BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar)
+    }
+
+    private func dayCount(_ period: ResolvedPeriod) -> Int {
+        calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 0
+    }
+
+    private func isThisYear(_ date: Date) -> Bool {
+        calendar.component(.year, from: date) == calendar.component(.year, from: now)
+    }
+}

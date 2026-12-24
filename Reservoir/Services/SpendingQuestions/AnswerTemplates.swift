@@ -1,0 +1,286 @@
+import Foundation
+
+/// Why the on-device model cannot be used, in terms that need no FoundationModels import.
+enum ModelUnavailability: Equatable, Sendable {
+    case deviceNotEligible, appleIntelligenceNotEnabled, modelNotReady, other
+}
+
+/// A failure while the model was filling the form.
+enum ModelFailure: Equatable, Sendable {
+    case contextTooLarge, guardrailOrRefusal, rateLimited, unsupportedLanguage, timeout, other
+}
+
+/// Words for every answer. The numbers come from `QueryResult` (and, for the budget, the
+/// calculator's own sentences); the templates only arrange them, so nothing the model wrote
+/// reaches the speaker.
+enum AnswerTemplates {
+    /// Spoken items per answer.
+    static let maximumSpokenItems = 3
+    static let staleSyncHours = 24
+    static let cardTitle = "Ask Reservoir"
+
+    // MARK: - Fixed lines
+
+    static func fixed(_ text: String) -> SpendingAnswer {
+        SpendingAnswer(spoken: text, card: AnswerCard(title: cardTitle))
+    }
+
+    static func rejection(_ rejection: QueryRejection) -> SpendingAnswer {
+        switch rejection {
+        case .unsupportedQuestion:
+            fixed("I can only answer questions about your spending and your budget.")
+        case .futurePeriod:
+            fixed("I can't look ahead. Ask about today or earlier.")
+        case .impossibleDate:
+            fixed("I couldn't make sense of that date. Try asking another way.")
+        case .nameNotFound(let kind, let text):
+            switch kind {
+            case .merchant: fixed("I couldn't find a merchant called \(text) in your spending.")
+            case .category: fixed("I couldn't find a category called \(text) in your spending.")
+            case .account: fixed("I couldn't find an account called \(text).")
+            }
+        }
+    }
+
+    static func modelUnavailable(_ reason: ModelUnavailability) -> SpendingAnswer {
+        switch reason {
+        case .deviceNotEligible: fixed("This iPhone can't run Apple Intelligence, so I can't answer questions yet.")
+        case .appleIntelligenceNotEnabled: fixed("Turn on Apple Intelligence in Settings to ask questions.")
+        case .modelNotReady: fixed("The on-device model is still getting ready. Try again in a little while.")
+        case .other: fixed("The on-device model isn't available right now.")
+        }
+    }
+
+    static func modelFailure(_ failure: ModelFailure) -> SpendingAnswer {
+        switch failure {
+        case .contextTooLarge: fixed("That question is too long. Try a shorter one.")
+        case .guardrailOrRefusal: fixed("I couldn't answer that one. Try asking another way.")
+        case .rateLimited: fixed("I'm getting too many questions right now. Try again in a moment.")
+        case .unsupportedLanguage: fixed("I can only understand English questions for now.")
+        case .timeout: timedOut
+        case .other: fixed("Something went wrong. Please try again.")
+        }
+    }
+
+    static let timedOut = fixed("That took too long. Please try again.")
+    static let storeUnavailable = fixed("I can't read your spending right now. Open Reservoir and try again.")
+    static let notYetSupported = fixed("I can't answer that kind of question yet.")
+
+    // MARK: - Answers
+
+    static func answer(for result: QueryResult, request: QueryRequest, dataset: SpendingDataset) -> SpendingAnswer {
+        let phrase = PeriodPhrase(calendar: dataset.calendar, now: dataset.now)
+        let body: SpendingAnswer
+        switch result {
+        case .notYetSupported:
+            return notYetSupported
+        case .empty:
+            body = SpendingAnswer(
+                spoken: "I didn't find any spending\(filterPhrase(request.filters)) \(phrase.inline(request.period)).",
+                card: AnswerCard(title: phrase.title(request.period))
+            )
+        case .total(let total):
+            body = totalAnswer(total, request, phrase)
+        case .breakdown(let breakdown):
+            body = breakdownAnswer(breakdown, request, phrase)
+        case .comparison(let comparison):
+            body = comparisonAnswer(comparison, request, phrase)
+        case .transactions(let transactions):
+            body = transactionsAnswer(transactions, request, phrase, calendar: dataset.calendar)
+        case .budget(let facts):
+            body = budgetAnswer(facts)
+        }
+        var spoken = body.spoken
+        if let note = clampNote(request.clamps, calendar: dataset.calendar) { spoken += " " + note }
+        if let note = staleSyncNote(dataset) { spoken += " " + note }
+        return SpendingAnswer(spoken: spoken, card: body.card)
+    }
+
+    private static func totalAnswer(_ total: TotalResult, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
+        let filter = filterPhrase(request.filters)
+        let period = phrase.inline(request.period)
+        let spoken: String
+        if total.metric == .count {
+            let purchases = total.count == 1 ? "1 purchase" : "\(total.count) purchases"
+            spoken = "You made \(purchases)\(filter) \(period), \(whole(total.amount)) in total."
+        } else {
+            spoken = "You spent \(whole(total.amount)) in total\(filter) \(period)."
+        }
+        return SpendingAnswer(spoken: spoken, card: AnswerCard(
+            title: phrase.title(request.period),
+            rows: [
+                .init(label: "Spent", amountText: whole(total.amount)),
+                .init(label: total.count == 1 ? "Purchase" : "Purchases", amountText: "\(total.count)"),
+            ]
+        ))
+    }
+
+    private static func breakdownAnswer(_ breakdown: BreakdownResult, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
+        let filter = filterPhrase(request.filters)
+        let period = phrase.inline(request.period)
+        let spokenGroups = breakdown.groups.prefix(maximumSpokenItems)
+            .map { "\($0.name) at \(whole($0.amount))" }
+        let items = list(spokenGroups)
+        let lead: String
+        switch breakdown.dimension {
+        case .merchant: lead = "You spent the most\(filter) \(period) with"
+        case .fixedVariable: lead = "Your spending\(filter) \(period) split into"
+        default: lead = "Your biggest spending categories\(filter) \(period) were"
+        }
+        let single = breakdown.groups.count == 1 && breakdown.everythingElse == nil
+        let spoken = single
+            ? "All of your spending\(filter) \(period) was \(items), \(whole(breakdown.total)) in total."
+            : "\(lead) \(items), \(whole(breakdown.total)) in total."
+        var rows = breakdown.groups.map { AnswerCard.Row(label: $0.name, amountText: whole($0.amount)) }
+        if let rest = breakdown.everythingElse { rows.append(.init(label: rest.name, amountText: whole(rest.amount))) }
+        return SpendingAnswer(spoken: spoken, card: AnswerCard(
+            title: phrase.title(request.period), rows: rows, totalText: "\(whole(breakdown.total)) in total"
+        ))
+    }
+
+    private static func comparisonAnswer(_ comparison: ComparisonResult, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
+        let filter = filterPhrase(request.filters)
+        let other = request.comparePeriod.map(phrase.comparisonName) ?? "the month before"
+        let otherName = comparison.comparesPartialMonth && request.comparePeriod?.isSameDaysSlice != true
+            ? "the same days of \(other)" : other
+        let difference = comparison.total - comparison.previousTotal
+        let versus: String
+        if difference == 0 {
+            versus = "the same as \(otherName)"
+        } else {
+            versus = "\(whole(abs(difference))) \(difference > 0 ? "more" : "less") than \(otherName)"
+        }
+        var spoken = "\(phrase.leading(request.period)) you spent \(whole(comparison.total)) in total\(filter), \(versus)"
+        let movers = comparison.movers.prefix(maximumSpokenItems).map { mover -> String in
+            let direction = mover.change > 0 ? "up" : "down"
+            let driver = mover.topMerchant.map { " (mostly \($0))" } ?? ""
+            return "\(mover.name) \(direction) \(whole(abs(mover.change)))\(driver)"
+        }
+        if !movers.isEmpty { spoken += ", with \(list(movers))" }
+        spoken += "."
+        let rows = comparison.movers.map { mover in
+            AnswerCard.Row(label: mover.name, amountText: "\(whole(mover.amount)) (\(signed(mover.change)))")
+        }
+        return SpendingAnswer(spoken: spoken, card: AnswerCard(
+            title: "\(phrase.title(request.period)) vs \(otherName)", rows: rows,
+            totalText: "\(whole(comparison.total)) vs \(whole(comparison.previousTotal))"
+        ))
+    }
+
+    private static func transactionsAnswer(
+        _ result: TransactionsResult, _ request: QueryRequest, _ phrase: PeriodPhrase, calendar: Calendar
+    ) -> SpendingAnswer {
+        let filter = filterPhrase(request.filters)
+        let period = phrase.inline(request.period)
+        func day(_ date: Date) -> String { BudgetSummaryCalculator.monthDay(date, calendar: calendar) }
+        let items = list(result.lines.prefix(maximumSpokenItems).map {
+            "\(exact($0.amount)) at \(merchantName($0.merchant)) on \(day($0.date))" + ($0.isPending ? " (pending)" : "")
+        })
+        var spoken: String
+        if result.matchedCount == 1 {
+            spoken = "You made one purchase\(filter) \(period): \(items)."
+        } else {
+            let adjective: String
+            switch request.sort {
+            case .largestFirst: adjective = "biggest"
+            case .newestFirst: adjective = "latest"
+            case .oldestFirst: adjective = "earliest"
+            }
+            spoken = "Your \(adjective) purchases\(filter) \(period) were \(items)"
+            spoken += result.matchedCount > maximumSpokenItems
+                ? ", out of \(result.matchedCount) purchases, \(whole(result.matchedTotal)) in total." : "."
+        }
+        let rows = result.lines.map {
+            AnswerCard.Row(label: "\(merchantName($0.merchant)) · \(day($0.date))", amountText: exact($0.amount), isPending: $0.isPending)
+        }
+        return SpendingAnswer(spoken: spoken, card: AnswerCard(
+            title: phrase.title(request.period), rows: rows, totalText: "\(whole(result.matchedTotal)) in total",
+            moreCount: max(0, result.matchedCount - rows.count)
+        ))
+    }
+
+    /// The calculator's own sentences, unchanged.
+    private static func budgetAnswer(_ facts: BudgetFacts) -> SpendingAnswer {
+        let title = "Budget so far this month"
+        guard facts.isSet else { return SpendingAnswer(spoken: "You haven't set a budget yet.", card: AnswerCard(title: cardTitle)) }
+        guard facts.isActive, let status = facts.statusSentence else {
+            return SpendingAnswer(
+                spoken: "Your budget isn't ready yet. It's still syncing account data, or it hasn't started.",
+                card: AnswerCard(title: cardTitle)
+            )
+        }
+        let spoken = [status, facts.projectionText].compactMap { $0 }.joined(separator: " ")
+        let rows = facts.spentTowardBudget.map { [AnswerCard.Row(label: "Spent toward your budget", amountText: whole($0))] } ?? []
+        return SpendingAnswer(spoken: spoken, card: AnswerCard(title: title, rows: rows))
+    }
+
+    // MARK: - Pieces
+
+    /// " at Whole Foods", " on Food and drink", " on your Chase Freedom": the names that matched.
+    static func filterPhrase(_ filters: ResolvedFilters) -> String {
+        var parts: [String] = []
+        if !filters.merchants.isEmpty { parts.append("at " + namedList(filters.merchants)) }
+        if !filters.categories.isEmpty { parts.append("on " + namedList(filters.categories.map(\.name))) }
+        if !filters.accountNames.isEmpty { parts.append("on your " + namedList(filters.accountNames)) }
+        if let kind = filters.fixedVariable { parts.append("on \(kind.rawValue) spending") }
+        if filters.pendingOnly { parts.append("that is pending") }
+        if filters.manualOnly { parts.append("that you added by hand") }
+        return parts.isEmpty ? "" : " " + parts.joined(separator: " ")
+    }
+
+    /// At most two names, then a count of the rest.
+    private static func namedList(_ names: [String]) -> String {
+        let unique = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        if unique.count <= 2 { return list(unique) }
+        return "\(unique[0]), \(unique[1]) and \(unique.count - 2) more"
+    }
+
+    /// One sentence about the most telling adjustment, if any.
+    static func clampNote(_ clamps: [Clamp], calendar: Calendar) -> String? {
+        for clamp in clamps {
+            switch clamp {
+            case .startedAtEarliestData(let date):
+                return "Your data starts on \(BudgetSummaryCalculator.monthDay(date, calendar: calendar))."
+            case .limitedTo24Months:
+                return "I can only look back 24 months."
+            case .periodDefaulted:
+                return "I assumed you meant this month."
+            case .numberLimited:
+                return "I kept that within the range I can look at."
+            case .amountRangeSwapped, .limitChanged, .groupByDropped, .groupByDefaulted:
+                continue
+            }
+        }
+        return nil
+    }
+
+    /// "Last synced Dec 20." once the data is more than a day old.
+    static func staleSyncNote(_ dataset: SpendingDataset) -> String? {
+        guard let lastSync = dataset.lastSync,
+              dataset.now.timeIntervalSince(lastSync) > TimeInterval(staleSyncHours * 3600)
+        else { return nil }
+        return "Last synced \(BudgetSummaryCalculator.monthDay(lastSync, calendar: dataset.calendar))."
+    }
+
+    /// "a, b and c".
+    static func list(_ items: [String]) -> String {
+        switch items.count {
+        case 0: ""
+        case 1: items[0]
+        default: items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
+        }
+    }
+
+    private static func merchantName(_ name: String) -> String { name.isEmpty ? "an unnamed merchant" : name }
+
+    static func whole(_ amount: Decimal) -> String { BudgetSummaryCalculator.whole(amount) }
+
+    /// "$82.15": cents kept, for a single charge.
+    static func exact(_ amount: Decimal) -> String {
+        amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
+    }
+
+    private static func signed(_ amount: Decimal) -> String {
+        (amount >= 0 ? "+" : "-") + whole(abs(amount))
+    }
+}
