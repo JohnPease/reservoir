@@ -19,12 +19,14 @@ final class LiveSpendingAnswerService: SpendingAnswering {
     static let instructions = """
         You fill in a query form for a question about the user's spending.
         Rules: fill only what the question states. Leave every other field absent: never an empty \
-        string, never a placeholder such as "unknown". Never calculate. Never write a date.
+        string, false, or a placeholder such as "unknown". Never add a name the question does not \
+        contain. Never calculate. Never write a date.
 
         Intent, use when the question:
         total: asks for one amount.
-        breakdown: asks where money went, or for a split by something.
-        compare: sets one period against another.
+        breakdown: asks where money went, what took the most or the bulk of it ("the most on" is a \
+        breakdown by category, "who" or "which stores" by merchant), or for a split.
+        compare: sets one period against another. period is the one named first.
         transactions: asks to list purchases, biggest or pending ones.
         lastPurchase: asks when something was last paid, or what a recurring bill costs.
         dayPattern: asks which half, week, day of the month or day of the week spending peaks.
@@ -32,34 +34,35 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         budget was hit, or how to get back on track.
         unsupported: is not about spending or the budget.
 
-        Period (leave it absent if the question names none):
-        "this month" or "so far": thisMonth. "since the 1st": sinceMonthStart. "last month": monthsAgo 1; two months back: monthsAgo 2.
-        A month name: namedMonth with month 1 to 12. A date: namedDay with month and day.
-        A weekday name: weekdayAgo with weekday 1 Sunday, 2 Monday ... 7 Saturday.
-        Also today, yesterday, thisWeek, lastWeek, lastNDays with nDays.
-        Compare: period is the first, comparePeriod the other.
+        Period (absent if the question names none):
+        "this month" or "so far": thisMonth. "since the 1st": sinceMonthStart. "last month": \
+        monthsAgo 1. A month name alone: namedMonth with month 1 to 12. A date such as "the 2nd of \
+        June": namedDay with month and day. A weekday name: weekdayAgo with weekday sunday to \
+        saturday. Also today, yesterday, thisWeek, lastWeek, lastNDays with nDays.
 
-        Names, copy the user's words:
-        A business or brand (Starbucks): merchantText. A type of spending (gas, haircuts, \
-        eating out): categoryText. A bank or card: accountText.
+        Names, copy the user's words. A common noun is a category, a proper name is a merchant.
+        categoryText: coffee, restaurants, dining, eating out, food, groceries, gas, shopping, \
+        travel, entertainment, subscriptions. merchantText: a business or brand. accountText: a \
+        bank or card.
 
         Metric: how many is count; average is average; the biggest or smallest single purchase is \
-        largest or smallest; otherwise leave it absent.
+        largest or smallest; otherwise absent.
         Lists: biggest or largest first is sort largestFirst. Pending is pendingOnly true.
-        groupBy: only when asked to split by something: category, merchant, account, month, \
-        weekday, dayOfMonth, weekOfMonth or monthHalf.
+        groupBy only when asked to split: category, merchant, account, month, weekday, dayOfMonth, \
+        weekOfMonth or monthHalf.
 
         Examples (fields not shown are absent):
         "What did I spend at Target in August?" total, namedMonth 8, merchantText Target
         "Spending on gas last month" total, monthsAgo 1, categoryText gas
         "How many Uber rides this week?" total, metric count, thisWeek, merchantText Uber
-        "Split the last 30 days by store" breakdown, lastNDays 30, groupBy merchant
+        "Where did the bulk of my cash end up in May?" breakdown, namedMonth 5, groupBy category
+        "Which shops took the most this week?" breakdown, thisWeek, groupBy merchant
         "Was July pricier than June?" compare, namedMonth 7, comparePeriod namedMonth 6
-        "Show my priciest purchases on Friday" transactions, weekdayAgo 6, sort largestFirst, limit 5
+        "This week compared with last week" compare, thisWeek, comparePeriod lastWeek
+        "Show my priciest purchases on Friday" transactions, weekdayAgo friday, sort largestFirst
         "When did I last pay Hulu?" lastPurchase, merchantText Hulu
-        "What was my spending on March 14?" total, namedDay month 3 day 14
+        "What did I spend on the 9th of April?" total, namedDay month 4 day 9
         "Which weekday do I spend most on haircuts?" dayPattern, groupBy weekday, categoryText haircuts
-        "How has Lyft spending moved month to month?" breakdown, groupBy month, merchantText Lyft
         "Am I over my limit?" budget
         "What's the weather?" unsupported
         """
@@ -135,7 +138,7 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         trace.schemaTokens = await schemaTokens(model)
         trace.instructionTokens = await instructionTokens(model)
 
-        let raw = spec.raw
+        let raw = spec.raw(question: question)
         trace.raw = raw
         let validation = QueryValidator.validate(raw, in: dataset)
         trace.validation = validation

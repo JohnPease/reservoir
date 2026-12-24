@@ -73,6 +73,7 @@ extension Clamp {
         case .limitChanged: "limitChanged"
         case .groupByDropped: "groupByDropped"
         case .groupByDefaulted: "groupByDefaulted"
+        case .nameKindSwapped: "nameKindSwapped"
         }
     }
 }

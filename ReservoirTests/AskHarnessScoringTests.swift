@@ -153,5 +153,97 @@ final class AskHarnessScoringTests: XCTestCase {
         let critical = AskHarnessFixtures.all.filter { HarnessScoring.isCritical($0.expected) }
         XCTAssertGreaterThanOrEqual(critical.count, 10)
     }
+
+    // MARK: End to end
+
+    private func validated(_ raw: RawQuery) -> QueryValidation {
+        QueryValidator.validate(raw, in: Support.dataset())
+    }
+
+    private func endToEnd(_ expected: RawQueryExpectation, _ raw: RawQuery) -> [String] {
+        HarnessScoring.endToEndDifferences(expected: expected, validation: validated(raw), now: Support.now, calendar: Support.utc)
+    }
+
+    func test_endToEndComparesTheValidatedRequestAfterDefaulting() {
+        let expected = RawQueryExpectation(
+            intent: .breakdown, metric: .sum, period: P(.thisMonth), groupBy: [.category]
+        )
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .breakdown)), [])
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .total)), ["intent", "groupBy"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(period: P(.monthsAgo, monthsAgo: 1)), RawQuery(intent: .total)), ["period"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(metric: .count), RawQuery(intent: .total)), ["metric"])
+    }
+
+    func test_endToEndComparePeriodIsComparedByResolvedDates() {
+        let expected = RawQueryExpectation(intent: .compare, period: P(.thisMonth), comparePeriod: P(.monthsAgo, monthsAgo: 1))
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .compare, comparePeriod: P(.monthsAgo, monthsAgo: 1))), [])
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .compare, comparePeriod: P(.monthsAgo, monthsAgo: 3))), ["comparePeriod"])
+    }
+
+    func test_endToEndNamesPassByTheKindTheyResolvedTo() {
+        let coffee = RawQueryExpectation(categoryText: ["coffee"])
+        XCTAssertEqual(endToEnd(coffee, RawQuery(intent: .total, categoryText: "coffee")), [])
+        XCTAssertEqual(endToEnd(coffee, RawQuery(intent: .total, merchantText: "coffee")), [], "swapped to a category")
+        XCTAssertEqual(endToEnd(coffee, RawQuery(intent: .total, merchantText: "Starbucks")), ["categoryText"])
+        let netflix = RawQueryExpectation(merchantText: ["netflix"])
+        XCTAssertEqual(endToEnd(netflix, RawQuery(intent: .total, categoryText: "Netflix")), [])
+        XCTAssertEqual(endToEnd(netflix, RawQuery(intent: .total)), ["merchantText"])
+        let card = RawQueryExpectation(accountText: ["chase"])
+        XCTAssertEqual(endToEnd(card, RawQuery(intent: .total, accountText: "my Chase card")), [])
+        XCTAssertEqual(endToEnd(card, RawQuery(intent: .total)), ["accountText"])
+    }
+
+    func test_endToEndFlagsSortLimitAndAmounts() {
+        let expected = RawQueryExpectation(
+            fixedVariable: .fixed, approximateAmount: 84, pendingOnly: true, manualOnly: false, sort: .largestFirst, limit: 10
+        )
+        XCTAssertEqual(endToEnd(expected, RawQuery(
+            intent: .transactions, fixedVariable: .fixed, approximateAmount: 84, pendingOnly: true
+        )), [])
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .transactions, limit: 3, sort: .newestFirst)), [
+            "fixedVariable", "approximateAmount", "pendingOnly", "sort", "limit",
+        ])
+    }
+
+    func test_endToEndRejectionsFailExceptAnExpectedUnsupported() {
+        XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .total), RawQuery(intent: .unsupported)), ["rejected"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .unsupported), RawQuery(intent: .unsupported)), [])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .total), RawQuery(intent: .total, merchantText: "Zzyzx")), ["rejected"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .total), RawQuery(intent: .total, period: P(.namedDay, month: 2, day: 31))), ["rejected"])
+    }
+
+    func test_endToEndScoreCountsOutcomesByValidatedResult() {
+        func outcome(_ expected: RawQueryExpectation, raw: RawQuery) -> HarnessOutcome {
+            let fixture = HarnessFixture(item: 1, phrase: "p", expected: expected)
+            return HarnessOutcome(
+                fixture: fixture, produced: raw,
+                differences: HarnessScoring.differences(expected: expected, produced: raw, now: Support.now, calendar: Support.utc),
+                seconds: 1, failure: nil,
+                endToEndDifferences: endToEnd(expected, raw)
+            )
+        }
+        let coffee = RawQueryExpectation(intent: .total, categoryText: ["coffee"])
+        let outcomes = [
+            outcome(coffee, raw: RawQuery(intent: .total, merchantText: "coffee")),
+            outcome(RawQueryExpectation(intent: .budget), raw: RawQuery(intent: .total)),
+        ]
+        let raw = HarnessScoring.score(outcomes)
+        let end = HarnessScoring.score(outcomes, endToEnd: true)
+        XCTAssertEqual(raw.passed, 0)
+        XCTAssertEqual(end.passed, 1)
+        XCTAssertEqual(end.nameTotal, 1)
+        XCTAssertEqual(end.namePassed, 1)
+        XCTAssertEqual(raw.namePassed, 0)
+        XCTAssertEqual(end.criticalTotal, 1)
+        XCTAssertEqual(end.criticalPassed, 0)
+    }
+
+    func test_anOutcomeWithoutAValidationFailsEndToEnd() {
+        let outcome = HarnessOutcome(
+            fixture: HarnessFixture(item: 1, phrase: "p", expected: RawQueryExpectation(intent: .total)),
+            produced: nil, differences: [], seconds: nil, failure: "x"
+        )
+        XCTAssertFalse(outcome.endToEndPassed)
+    }
 }
 #endif

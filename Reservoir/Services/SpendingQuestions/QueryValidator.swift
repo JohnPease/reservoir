@@ -34,7 +34,7 @@ enum QueryValidator {
 
         var filters = ResolvedFilters()
         if raw.intent != .budget {
-            if let rejection = resolveNames(raw, dataset: dataset, into: &filters) { return .rejected(rejection) }
+            if let rejection = resolveNames(raw, dataset: dataset, into: &filters, clamps: &clamps) { return .rejected(rejection) }
         }
         filters.fixedVariable = raw.fixedVariable
         filters.pendingOnly = raw.pendingOnly ?? false
@@ -92,23 +92,42 @@ enum QueryValidator {
     // MARK: - Names
 
     /// Fills the merchant, category and account filters; the rejection if a name matches nothing.
+    /// A merchant name that matches no merchant but does match a category (or the reverse) is used
+    /// as the other kind, unless that filter is already set.
     private static func resolveNames(
-        _ raw: RawQuery, dataset: SpendingDataset, into filters: inout ResolvedFilters
+        _ raw: RawQuery, dataset: SpendingDataset, into filters: inout ResolvedFilters, clamps: inout [Clamp]
     ) -> QueryRejection? {
-        if let text = nonEmpty(raw.merchantText) {
-            guard let found = NameMatcher.match(text, in: merchantCandidates(dataset)) else {
+        let merchants = merchantCandidates(dataset)
+        let categories = categoryCandidates(dataset)
+        let merchantText = nonEmpty(raw.merchantText)
+        let categoryText = nonEmpty(raw.categoryText)
+        var swapped = false
+
+        if let text = merchantText {
+            if let found = NameMatcher.match(text, in: merchants) {
+                filters.merchants = found.matches.map(\.name)
+                filters.merchantMatch = found.kind
+            } else if categoryText == nil, let found = NameMatcher.match(text, in: categories, useSynonyms: true) {
+                filters.categories = found.matches.map(\.value)
+                filters.categoryMatch = found.kind
+                swapped = true
+            } else {
                 return .nameNotFound(.merchant, text: text)
             }
-            filters.merchants = found.matches.map(\.name)
-            filters.merchantMatch = found.kind
         }
-        if let text = nonEmpty(raw.categoryText) {
-            guard let found = NameMatcher.match(text, in: categoryCandidates(dataset), useSynonyms: true) else {
+        if let text = categoryText {
+            if let found = NameMatcher.match(text, in: categories, useSynonyms: true) {
+                filters.categories = found.matches.map(\.value)
+                filters.categoryMatch = found.kind
+            } else if merchantText == nil, let found = NameMatcher.match(text, in: merchants) {
+                filters.merchants = found.matches.map(\.name)
+                filters.merchantMatch = found.kind
+                swapped = true
+            } else {
                 return .nameNotFound(.category, text: text)
             }
-            filters.categories = found.matches.map(\.value)
-            filters.categoryMatch = found.kind
         }
+        if swapped { clamps.append(.nameKindSwapped) }
         if let text = nonEmpty(raw.accountText) {
             guard let found = NameMatcher.match(accountQuery(text), in: accountCandidates(dataset)) else {
                 return .nameNotFound(.account, text: text)

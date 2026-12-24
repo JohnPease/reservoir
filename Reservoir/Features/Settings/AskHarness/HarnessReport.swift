@@ -20,6 +20,20 @@ struct HarnessReport: Encodable {
         var nameAccuracy: Double?
         var medianSeconds: Double?
         var maxSeconds: Double?
+
+        init(_ score: HarnessScore) {
+            total = score.total
+            passed = score.passed
+            specAccuracy = score.specAccuracy
+            criticalTotal = score.criticalTotal
+            criticalPassed = score.criticalPassed
+            criticalAccuracy = score.criticalAccuracy
+            nameTotal = score.nameTotal
+            namePassed = score.namePassed
+            nameAccuracy = score.nameAccuracy
+            medianSeconds = score.medianSeconds
+            maxSeconds = score.maxSeconds
+        }
     }
 
     struct Difference: Encodable {
@@ -41,6 +55,9 @@ struct HarnessReport: Encodable {
         var critical: Bool
         var nameItem: Bool
         var passed: Bool
+        /// Whether the validated request matched; with the names of the fields that did not.
+        var endToEndPassed: Bool
+        var endToEndFailedFields: [String]
         var failure: String?
         var seconds: Double?
         var inputTokens: Int?
@@ -55,29 +72,26 @@ struct HarnessReport: Encodable {
     var schemaTokens: Int?
     var instructionTokens: Int?
     var score: Score
+    /// The same score taken after the validator, from pass/fail and field names only.
+    var endToEndScore: Score
     var outcomes: [Outcome]
 
     init(outcomes source: [HarnessOutcome], generatedAt: Date, appBuild: String, osVersion: String) {
-        let score = HarnessScoring.score(source)
         self.generatedAt = ISO8601DateFormatter().string(from: generatedAt)
         self.appBuild = appBuild
         self.osVersion = osVersion
         schemaTokens = source.lazy.compactMap(\.schemaTokens).first
         instructionTokens = source.lazy.compactMap(\.instructionTokens).first
-        self.score = Score(
-            total: score.total, passed: score.passed, specAccuracy: score.specAccuracy,
-            criticalTotal: score.criticalTotal, criticalPassed: score.criticalPassed,
-            criticalAccuracy: score.criticalAccuracy, nameTotal: score.nameTotal,
-            namePassed: score.namePassed, nameAccuracy: score.nameAccuracy,
-            medianSeconds: score.medianSeconds, maxSeconds: score.maxSeconds
-        )
+        self.score = Score(HarnessScoring.score(source))
+        endToEndScore = Score(HarnessScoring.score(source, endToEnd: true))
         outcomes = source.map { outcome in
             let expected = outcome.fixture.expected
             return Outcome(
                 id: outcome.fixture.id, phrase: outcome.fixture.phrase,
                 critical: HarnessScoring.isCritical(expected),
                 nameItem: expected.merchantText != nil || expected.categoryText != nil || expected.accountText != nil,
-                passed: outcome.passed, failure: outcome.failure, seconds: outcome.seconds,
+                passed: outcome.passed, endToEndPassed: outcome.endToEndPassed,
+                endToEndFailedFields: outcome.endToEndDifferences ?? [], failure: outcome.failure, seconds: outcome.seconds,
                 inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens,
                 differences: outcome.differences.map { Difference(field: $0.field, expected: $0.expected, actual: $0.actual) },
                 produced: outcome.produced.map {

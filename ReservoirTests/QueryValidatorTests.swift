@@ -313,6 +313,33 @@ final class QueryValidatorTests: XCTestCase {
         XCTAssertEqual(validate(RawQuery(intent: .total, accountText: "Wells")), .rejected(.nameNotFound(.account, text: "Wells")))
     }
 
+    func test_aCategoryWordInTheMerchantFieldIsUsedAsACategory() throws {
+        let request = try request(RawQuery(intent: .total, merchantText: "coffee"))
+        XCTAssertEqual(request.filters.categories.map(\.name), ["Coffee"])
+        XCTAssertTrue(request.filters.merchants.isEmpty)
+        XCTAssertTrue(request.clamps.contains(.nameKindSwapped))
+    }
+
+    func test_aMerchantInTheCategoryFieldIsUsedAsAMerchant() throws {
+        let request = try request(RawQuery(intent: .total, categoryText: "Netflix"))
+        XCTAssertEqual(request.filters.merchants, ["Netflix"])
+        XCTAssertTrue(request.filters.categories.isEmpty)
+        XCTAssertTrue(request.clamps.contains(.nameKindSwapped))
+    }
+
+    func test_nameKindIsNotSwappedWhenItMatchesOrWhenTheOtherFieldIsTaken() throws {
+        XCTAssertFalse(try request(RawQuery(intent: .total, merchantText: "Starbucks")).clamps.contains(.nameKindSwapped))
+        XCTAssertFalse(try request(RawQuery(intent: .total, categoryText: "coffee")).clamps.contains(.nameKindSwapped))
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "coffee", categoryText: "Yachts")),
+            .rejected(.nameNotFound(.merchant, text: "coffee"))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Zzyzx", categoryText: "groceries")),
+            .rejected(.nameNotFound(.merchant, text: "Zzyzx"))
+        )
+    }
+
     func test_blankNamesAreIgnored() throws {
         XCTAssertTrue(try request(RawQuery(intent: .total, merchantText: "  ", categoryText: "")).filters.isEmpty)
     }

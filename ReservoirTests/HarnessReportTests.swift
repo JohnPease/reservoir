@@ -97,6 +97,41 @@ final class HarnessReportTests: XCTestCase {
         XCTAssertTrue(text.contains("synthetic merchant"))
     }
 
+    func test_reportCarriesTheEndToEndScoreAsCountsAndFieldNamesOnly() throws {
+        let secretMerchant = "Quuxville Hardware"
+        let dataset = SpendingTestSupport.dataset([SpendingTestSupport.row(12, 3, 9876.54, secretMerchant)])
+        let raw = RawQuery(intent: .total, merchantText: "quuxville")
+        var trace = SpendingAnswerTrace.fixed(SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "none")
+        trace.failure = nil
+        trace.raw = raw
+        trace.validation = QueryValidator.validate(raw, in: dataset)
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { dataset }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: nil
+        )
+        let hit = model.outcome(for: fixture(1, RawQueryExpectation(intent: .total, merchantText: ["quuxville"])), trace: trace)
+        let miss = model.outcome(for: fixture(2, RawQueryExpectation(intent: .breakdown, categoryText: ["coffee"])), trace: trace)
+        XCTAssertTrue(hit.endToEndPassed)
+        XCTAssertFalse(miss.endToEndPassed)
+        let report = HarnessReport(
+            outcomes: [hit, miss], generatedAt: SpendingTestSupport.now, appBuild: "1", osVersion: "x"
+        )
+        let root = try json(report)
+        let end = try XCTUnwrap(root["endToEndScore"] as? [String: Any])
+        XCTAssertEqual(end["total"] as? Int, 2)
+        XCTAssertEqual(end["passed"] as? Int, 1)
+        XCTAssertEqual(end["nameTotal"] as? Int, 2)
+        XCTAssertEqual(end["namePassed"] as? Int, 1)
+        let outcomes = try XCTUnwrap(root["outcomes"] as? [[String: Any]])
+        XCTAssertEqual(outcomes[0]["endToEndPassed"] as? Bool, true)
+        XCTAssertEqual(outcomes[1]["endToEndPassed"] as? Bool, false)
+        XCTAssertEqual(outcomes[1]["endToEndFailedFields"] as? [String], ["intent", "categoryText"])
+        let text = try XCTUnwrap(String(data: report.jsonData(), encoding: .utf8))
+        XCTAssertFalse(text.contains("Quuxville"))
+        XCTAssertFalse(text.contains("9876"))
+        XCTAssertEqual((root["score"] as? [String: Any])?["passed"] as? Int, 1, "the raw score stays")
+    }
+
     func test_failedTraceCarriesItsTokens() {
         var trace = SpendingAnswerTrace.fixed(
             SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "modelError"

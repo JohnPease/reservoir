@@ -247,7 +247,7 @@ enum AnswerTemplates {
                 return "I assumed you meant this month."
             case .numberLimited:
                 return "I kept that within the range I can look at."
-            case .amountRangeSwapped, .limitChanged, .groupByDropped, .groupByDefaulted:
+            case .amountRangeSwapped, .limitChanged, .groupByDropped, .groupByDefaulted, .nameKindSwapped:
                 continue
             }
         }

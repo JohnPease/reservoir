@@ -94,21 +94,23 @@ struct AskHarnessView: View {
                     .accessibilityIdentifier("askHarness.reportCaption")
             }
             if !model.outcomes.isEmpty {
-                summary(model.score)
+                summary(model.score, title: "As the model wrote it", id: "askHarness.summary")
+                summary(model.endToEndScore, title: "End to end, after validation", id: "askHarness.summaryEndToEnd")
                 ForEach(model.outcomes) { outcomeRow($0) }
             }
         }
     }
 
-    private func summary(_ score: HarnessScore) -> some View {
+    private func summary(_ score: HarnessScore, title: String, id: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.footnote.bold())
             metric("Spec accuracy", score.specAccuracy, "\(score.passed)/\(score.total)")
             metric("Budget, this month, last month, yesterday", score.criticalAccuracy, "\(score.criticalPassed)/\(score.criticalTotal)")
             metric("Name matching", score.nameAccuracy, "\(score.namePassed)/\(score.nameTotal)")
             Text("Model time: median \(seconds(score.medianSeconds)), max \(seconds(score.maxSeconds))")
                 .font(.footnote)
         }
-        .accessibilityIdentifier("askHarness.summary")
+        .accessibilityIdentifier(id)
     }
 
     private func outcomeRow(_ outcome: HarnessOutcome) -> some View {
@@ -123,6 +125,9 @@ struct AskHarnessView: View {
             }
             ForEach(outcome.differences, id: \.field) { difference in
                 monospaced("\(difference.field): wanted \(difference.expected), got \(difference.actual)")
+            }
+            if let missed = outcome.endToEndDifferences, !missed.isEmpty {
+                monospaced("end to end missed: \(missed.joined(separator: ", "))")
             }
         }
     }

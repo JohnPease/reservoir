@@ -290,7 +290,7 @@ final class AnswerTemplatesTests: XCTestCase {
     }
 
     func test_adjustmentsThatNeedNoWordsSayNothing() {
-        let quiet: [Clamp] = [.amountRangeSwapped, .limitChanged(from: 50, to: 10), .groupByDropped, .groupByDefaulted]
+        let quiet: [Clamp] = [.amountRangeSwapped, .limitChanged(from: 50, to: 10), .groupByDropped, .groupByDefaulted, .nameKindSwapped]
         XCTAssertNil(AnswerTemplates.clampNote(quiet, calendar: Support.utc))
         XCTAssertNil(AnswerTemplates.clampNote([], calendar: Support.utc))
         XCTAssertEqual(AnswerTemplates.clampNote(quiet + [.periodDefaulted], calendar: Support.utc), "I assumed you meant this month.")

@@ -78,6 +78,9 @@ enum Clamp: Equatable, Sendable {
     case groupByDropped
     /// No grouping was given for a breakdown or comparison, so categories were used.
     case groupByDefaulted
+    /// The model put a business name where a type of spending belongs (or the reverse); the other
+    /// kind of name matched, so that was used.
+    case nameKindSwapped
 }
 
 enum QueryRejection: Error, Equatable, Sendable {

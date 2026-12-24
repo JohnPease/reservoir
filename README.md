@@ -1425,7 +1425,11 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
 - **Prompt.** `LiveSpendingAnswerService.instructions` lists every intent, period kind, name rule and metric with
   worked examples that deliberately avoid the catalog's wording; the `QuerySpec` guides describe every allowed
   value, `groupBy` elements are constrained to `RawQuery.Dimension`, and `QuerySpec.raw` drops empty or
-  placeholder names.
+  placeholder names. `QuerySpec.raw(question:)` also drops names the question does not contain, `false`
+  flags, and sort/limit outside a transactions list; weekdays are named ("tuesday") and mapped to 1-7 in Swift.
+  `QueryValidator` uses a category word found in the merchant field (or the reverse) as the other kind and
+  records `Clamp.nameKindSwapped`. The harness reports a second, end-to-end score taken from the validated
+  request (`endToEndScore` in the JSON: counts and field names only) next to the raw one.
 
 ## Technical details
 

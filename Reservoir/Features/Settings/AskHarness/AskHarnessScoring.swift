@@ -39,8 +39,14 @@ struct HarnessOutcome: Identifiable {
     var outputTokens: Int?
     var schemaTokens: Int?
     var instructionTokens: Int?
-    var id: String { fixture.id }
+    /// Field names where the validated request differs from the expectation; nil when the model
+    /// gave no form or the validator rejected it (see `endToEndRejected`). Field names only:
+    /// nothing resolved from the store is kept.
+    var endToEndDifferences: [String]?
     var passed: Bool { failure == nil && differences.isEmpty }
+    /// Whether the question would have been answered as expected after the app's own validation.
+    var endToEndPassed: Bool { failure == nil && endToEndDifferences?.isEmpty == true }
+    var id: String { fixture.id }
 }
 
 struct HarnessScore: Equatable {
@@ -96,6 +102,50 @@ enum HarnessScoring {
         return found
     }
 
+    /// The fields where what the validator made of the form differs from what `expected` sets
+    /// (names compared by the kind they resolved to, so a category word the model put in the
+    /// merchant field still counts). Field names only, so nothing from the store leaks into a report.
+    static func endToEndDifferences(
+        expected: RawQueryExpectation, validation: QueryValidation, now: Date, calendar: Calendar
+    ) -> [String] {
+        guard case .valid(let request) = validation else {
+            if case .rejected(.unsupportedQuestion) = validation, expected.intent == .unsupported { return [] }
+            return ["rejected"]
+        }
+        var found: [String] = []
+        func check<T: Equatable>(_ field: String, _ want: T?, _ got: T) {
+            if let want, want != got { found.append(field) }
+        }
+        func checkPeriod(_ field: String, _ want: RawQuery.Period?, _ got: ResolvedPeriod?) {
+            guard let want else { return }
+            if case .success(let resolved) = PeriodResolver.resolve(want, now: now, calendar: calendar),
+               let got, resolved.period.start == got.start, resolved.period.end == got.end { return }
+            found.append(field)
+        }
+        func checkNames(_ field: String, _ accepted: [String]?, _ resolved: [String]) {
+            guard let accepted else { return }
+            if !accepted.contains(where: { word in resolved.contains { namesAgree(word, $0) } }) { found.append(field) }
+        }
+        check("intent", expected.intent, request.intent)
+        check("metric", expected.metric, request.metric)
+        checkPeriod("period", expected.period, request.period)
+        checkPeriod("comparePeriod", expected.comparePeriod, request.comparePeriod)
+        check("groupBy", expected.groupBy, request.groupBy)
+        checkNames("merchantText", expected.merchantText, request.filters.merchants)
+        checkNames("categoryText", expected.categoryText, request.filters.categories.map(\.name))
+        checkNames("accountText", expected.accountText, request.filters.accountNames)
+        check("fixedVariable", expected.fixedVariable, request.filters.fixedVariable)
+        if let want = expected.approximateAmount,
+           request.filters.approximateAmount.map({ abs(NSDecimalNumber(decimal: $0).doubleValue - want) < 0.005 }) != true {
+            found.append("approximateAmount")
+        }
+        check("pendingOnly", expected.pendingOnly, request.filters.pendingOnly)
+        check("manualOnly", expected.manualOnly, request.filters.manualOnly)
+        check("sort", expected.sort, request.sort)
+        check("limit", expected.limit, request.limit)
+        return found
+    }
+
     /// Two periods agree when they resolve to the same dates today, whatever words named them.
     static func periodsAgree(_ want: RawQuery.Period, _ got: RawQuery.Period?, now: Date, calendar: Calendar) -> Bool {
         guard let got else { return false }
@@ -124,21 +174,25 @@ enum HarnessScoring {
         }
     }
 
-    static func score(_ outcomes: [HarnessOutcome]) -> HarnessScore {
+    /// The raw score (the model's form as written) or, with `endToEnd`, the score of what the
+    /// validator made of it.
+    static func score(_ outcomes: [HarnessOutcome], endToEnd: Bool = false) -> HarnessScore {
         var score = HarnessScore()
         for outcome in outcomes {
+            let passed = endToEnd ? outcome.endToEndPassed : outcome.passed
             score.total += 1
-            if outcome.passed { score.passed += 1 }
+            if passed { score.passed += 1 }
             if isCritical(outcome.fixture.expected) {
                 score.criticalTotal += 1
-                if outcome.passed { score.criticalPassed += 1 }
+                if passed { score.criticalPassed += 1 }
             }
             let expected = outcome.fixture.expected
             if expected.merchantText != nil || expected.categoryText != nil || expected.accountText != nil {
                 score.nameTotal += 1
-                if !outcome.differences.contains(where: { nameFields.contains($0.field) }) && outcome.produced != nil {
-                    score.namePassed += 1
-                }
+                let missed = endToEnd
+                    ? (outcome.endToEndDifferences ?? ["rejected"]).contains(where: { nameFields.contains($0) })
+                    : outcome.differences.contains(where: { nameFields.contains($0.field) })
+                if !missed && outcome.produced != nil && outcome.failure == nil { score.namePassed += 1 }
             }
         }
         let times = outcomes.compactMap(\.seconds).sorted()

@@ -66,7 +66,7 @@ final class SpendingQueryLogTests: XCTestCase {
     func test_clampLogNamesCarryNoValues() {
         XCTAssertEqual(Clamp.startedAtEarliestData(Support.now).logName, "startedAtEarliestData")
         XCTAssertEqual(Clamp.limitChanged(from: 50, to: 10).logName, "limitChanged")
-        let names = [Clamp.periodDefaulted, .limitedTo24Months, .numberLimited, .amountRangeSwapped, .groupByDropped, .groupByDefaulted].map(\.logName)
-        XCTAssertEqual(names, ["periodDefaulted", "limitedTo24Months", "numberLimited", "amountRangeSwapped", "groupByDropped", "groupByDefaulted"])
+        let names = [Clamp.periodDefaulted, .limitedTo24Months, .numberLimited, .amountRangeSwapped, .groupByDropped, .groupByDefaulted, .nameKindSwapped].map(\.logName)
+        XCTAssertEqual(names, ["periodDefaulted", "limitedTo24Months", "numberLimited", "amountRangeSwapped", "groupByDropped", "groupByDefaulted", "nameKindSwapped"])
     }
 }

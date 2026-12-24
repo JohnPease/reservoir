@@ -17,6 +17,7 @@ final class AskHarnessModel {
     private(set) var reportError: String?
 
     var score: HarnessScore { HarnessScoring.score(outcomes) }
+    var endToEndScore: HarnessScore { HarnessScoring.score(outcomes, endToEnd: true) }
 
     @ObservationIgnored private let service: LiveSpendingAnswerService
     @ObservationIgnored private let now: () -> Date
@@ -96,7 +97,10 @@ final class AskHarnessModel {
             differences: HarnessScoring.differences(expected: fixture.expected, produced: raw, now: now(), calendar: calendar),
             seconds: trace.timings.model.seconds, failure: nil,
             inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens,
-            instructionTokens: trace.instructionTokens
+            instructionTokens: trace.instructionTokens,
+            endToEndDifferences: trace.validation.map {
+                HarnessScoring.endToEndDifferences(expected: fixture.expected, validation: $0, now: now(), calendar: calendar)
+            }
         )
     }
 }

@@ -16,19 +16,19 @@ final class AskReservoirModelTests: XCTestCase {
 
     func test_formConvertsToTheSameRawQueryTheValidatorReads() {
         let spec = QuerySpec(
-            intent: "breakdown", metric: "sum",
+            intent: "transactions", metric: "sum",
             period: .init(kind: "monthsAgo", monthsAgo: 1),
             comparePeriod: .init(kind: "namedMonth", month: 10),
             groupBy: ["category", "account"],
             merchantText: "Starbucks", categoryText: "coffee", accountText: "Chase", fixedVariable: "fixed",
             approximateAmount: 84, minAmount: 1, maxAmount: 90, pendingOnly: true, manualOnly: false, limit: 3, sort: "newestFirst"
         )
-        XCTAssertEqual(spec.raw, RawQuery(
-            intent: .breakdown, metric: .sum,
+        XCTAssertEqual(spec.raw(question: "Starbucks coffee on my Chase card"), RawQuery(
+            intent: .transactions, metric: .sum,
             period: .init(.monthsAgo, monthsAgo: 1), comparePeriod: .init(.namedMonth, month: 10),
             groupBy: [.category, .account],
             merchantText: "Starbucks", categoryText: "coffee", accountText: "Chase", fixedVariable: .fixed,
-            approximateAmount: 84, minAmount: 1, maxAmount: 90, pendingOnly: true, manualOnly: false, limit: 3, sort: .newestFirst
+            approximateAmount: 84, minAmount: 1, maxAmount: 90, pendingOnly: true, manualOnly: nil, limit: 3, sort: .newestFirst
         ))
     }
 
@@ -37,7 +37,7 @@ final class AskReservoirModelTests: XCTestCase {
             intent: "tellMeAJoke", metric: "median", period: .init(kind: "lastDecade"),
             groupBy: ["category", "planet"], fixedVariable: "sometimes", sort: "random"
         )
-        let raw = spec.raw
+        let raw = spec.raw(question: "")
         XCTAssertEqual(raw.intent, .unsupported)
         XCTAssertNil(raw.metric)
         XCTAssertNil(raw.period)
@@ -47,7 +47,7 @@ final class AskReservoirModelTests: XCTestCase {
     }
 
     func test_aMissingGroupByIsEmpty() {
-        XCTAssertEqual(QuerySpec(intent: "total").raw.groupBy, [])
+        XCTAssertEqual(QuerySpec(intent: "total").raw(question: "").groupBy, [])
     }
 
     func test_instructionsNeverQuoteACatalogPhrase() {
@@ -68,7 +68,7 @@ final class AskReservoirModelTests: XCTestCase {
 
     func test_emptyWhitespaceAndPlaceholderNamesBecomeNil() {
         for junk in ["", "   ", "\n", "unknown", "None", "N/A", "Spending", " merchant ", "CATEGORY", "account"] {
-            let raw = QuerySpec(intent: "total", merchantText: junk, categoryText: junk, accountText: junk).raw
+            let raw = QuerySpec(intent: "total", merchantText: junk, categoryText: junk, accountText: junk).raw(question: "unknown none spending merchant category account")
             XCTAssertNil(raw.merchantText, "merchant \(junk.debugDescription)")
             XCTAssertNil(raw.categoryText, "category \(junk.debugDescription)")
             XCTAssertNil(raw.accountText, "account \(junk.debugDescription)")
@@ -76,7 +76,7 @@ final class AskReservoirModelTests: XCTestCase {
     }
 
     func test_realNamesSurviveCleanupTrimmed() {
-        let raw = QuerySpec(intent: "total", merchantText: " Netflix ", categoryText: "spending money", accountText: "Chase").raw
+        let raw = QuerySpec(intent: "total", merchantText: " Netflix ", categoryText: "spending money", accountText: "Chase").raw(question: "Netflix, spending money and my chase card")
         XCTAssertEqual(raw.merchantText, "Netflix")
         XCTAssertEqual(raw.categoryText, "spending money")
         XCTAssertEqual(raw.accountText, "Chase")
@@ -88,6 +88,68 @@ final class AskReservoirModelTests: XCTestCase {
         for dimension in RawQuery.Dimension.rawValues {
             XCTAssertTrue(text.contains("\"\(dimension)\""), "schema lacks \(dimension)")
         }
+    }
+
+    func test_weekdayNamesMapToTheNumbersTheResolverReads() {
+        let names = QuerySpec.PeriodSpec.weekdayNames
+        XCTAssertEqual(names.count, 7)
+        for (index, name) in names.enumerated() {
+            XCTAssertEqual(QuerySpec.PeriodSpec(kind: "weekdayAgo", weekday: name).raw?.weekday, index + 1)
+        }
+        XCTAssertEqual(QuerySpec.PeriodSpec(kind: "weekdayAgo", weekday: "Saturday").raw?.weekday, 7)
+        XCTAssertEqual(QuerySpec.PeriodSpec(kind: "weekdayAgo", weekday: "Tuesday").raw?.weekday, 3)
+        XCTAssertNil(QuerySpec.PeriodSpec(kind: "weekdayAgo", weekday: "someday").raw?.weekday)
+        XCTAssertNil(QuerySpec.PeriodSpec(kind: "weekdayAgo").raw?.weekday)
+    }
+
+    func test_falseFlagsAreDropped() {
+        let raw = QuerySpec(intent: "total", pendingOnly: false, manualOnly: false).raw(question: "x")
+        XCTAssertNil(raw.pendingOnly)
+        XCTAssertNil(raw.manualOnly)
+        let set = QuerySpec(intent: "total", pendingOnly: true, manualOnly: true).raw(question: "x")
+        XCTAssertEqual(set.pendingOnly, true)
+        XCTAssertEqual(set.manualOnly, true)
+    }
+
+    func test_sortAndLimitSurviveOnlyForTransactions() {
+        for intent in ["total", "breakdown", "compare", "lastPurchase", "dayPattern", "budget"] {
+            let raw = QuerySpec(intent: intent, limit: 3, sort: "largestFirst").raw(question: "x")
+            XCTAssertNil(raw.limit, intent)
+            XCTAssertNil(raw.sort, intent)
+        }
+        let list = QuerySpec(intent: "transactions", limit: 3, sort: "largestFirst").raw(question: "x")
+        XCTAssertEqual(list.limit, 3)
+        XCTAssertEqual(list.sort, .largestFirst)
+    }
+
+    func test_aNameNotInTheQuestionIsDropped() {
+        let spec = QuerySpec(intent: "total", merchantText: "Starbucks", categoryText: "groceries", accountText: "Chase")
+        let raw = spec.raw(question: "How much did I spend this month?")
+        XCTAssertNil(raw.merchantText)
+        XCTAssertNil(raw.categoryText)
+        XCTAssertNil(raw.accountText)
+    }
+
+    func test_aNameInTheQuestionSurvivesDespiteCaseApostrophesAndPlurals() {
+        let spec = QuerySpec(intent: "total", merchantText: "Trader Joes", categoryText: "restaurants", accountText: "chase")
+        let raw = spec.raw(question: "At Trader Joe's and my Chase card, how many restaurant visits?")
+        XCTAssertEqual(raw.merchantText, "Trader Joes")
+        XCTAssertEqual(raw.categoryText, "restaurants")
+        XCTAssertEqual(raw.accountText, "chase")
+        XCTAssertTrue(QuerySpec.mentions("a grocery run", "groceries"))
+        XCTAssertTrue(QuerySpec.mentions("when I eat out", "eating out"))
+        XCTAssertFalse(QuerySpec.mentions("Apple pie", "Apple Store"))
+        XCTAssertFalse(QuerySpec.mentions("anything", "  "))
+        XCTAssertFalse(QuerySpec.mentions("an at home night", "at hotel"))
+    }
+
+    func test_instructionsGiveTheCategoryWordsAndTheNewRules() {
+        for word in ["coffee", "restaurants", "dining", "eating out", "food", "groceries", "gas", "shopping", "travel", "entertainment", "subscriptions"] {
+            XCTAssertTrue(Service.instructions.contains(word), word)
+        }
+        XCTAssertTrue(Service.instructions.contains("Never add a name the question does not"))
+        XCTAssertTrue(Service.instructions.contains("period is the one named first"))
+        XCTAssertTrue(Service.instructions.contains("namedDay with month and day"))
     }
 
     func test_theFormListsEveryAllowedIntentAndPeriod() {

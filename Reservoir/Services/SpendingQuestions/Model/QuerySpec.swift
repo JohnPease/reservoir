@@ -9,103 +9,88 @@ import FoundationModels
 struct QuerySpec {
     @Generable(description: "A period of time, named, never a date")
     struct PeriodSpec {
-        @Guide(description: """
-            Which period. thisMonth: this month so far. monthsAgo: a whole month, set monthsAgo. \
-            namedMonth: a month by name, set month. today. yesterday. namedDay: a date, set month and day. \
-            weekdayAgo: a day of the week by name, set weekday. thisWeek. lastWeek. \
-            lastNDays: the last N days, set nDays. sinceMonthStart: since the 1st of this month
-            """, .anyOf(RawQuery.PeriodKind.rawValues))
+        @Guide(description: "Which period", .anyOf(RawQuery.PeriodKind.rawValues))
         var kind: String
-        @Guide(description: "Only for monthsAgo: 0 this month, 1 last month, 2 two months ago", .range(0...23))
+        @Guide(description: "monthsAgo only: 1 is last month", .range(0...23))
         var monthsAgo: Int?
-        @Guide(description: "Only for namedMonth or namedDay: month number, 1 January to 12 December", .range(1...12))
+        @Guide(description: "namedMonth or namedDay only", .range(1...12))
         var month: Int?
-        @Guide(description: "Only for namedDay: day of the month", .range(1...31))
+        @Guide(description: "namedDay only", .range(1...31))
         var day: Int?
-        @Guide(description: "Only for weekdayAgo: 1 Sunday, 2 Monday, 3 Tuesday, 4 Wednesday, 5 Thursday, 6 Friday, 7 Saturday", .range(1...7))
-        var weekday: Int?
-        @Guide(description: "Only for lastNDays: how many days", .range(1...90))
+        @Guide(description: "weekdayAgo only: the day's name", .anyOf(PeriodSpec.weekdayNames))
+        var weekday: String?
+        @Guide(description: "lastNDays only", .range(1...90))
         var nDays: Int?
+
+        /// Sunday first, so a name's position plus one is `RawQuery.Period.weekday`.
+        static let weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
     }
 
     // Properties are generated in declaration order: intent, metric, period, then the names, so
     // the period is settled before the model reaches the fields that are usually absent.
-    @Guide(description: """
-        What is asked. total: one sum. breakdown: where money went, or a split by something. \
-        compare: one period against another. transactions: a list of purchases. \
-        lastPurchase: when something was last paid, or what a recurring bill costs. \
-        dayPattern: which half, week, day of the month or weekday spending peaks. \
-        budget: on track, going over, money left, can spend today, hit the budget. \
-        unsupported: not about spending
-        """, .anyOf(RawQuery.Intent.rawValues))
+    @Guide(description: "What the question asks", .anyOf(RawQuery.Intent.rawValues))
     var intent: String
-    @Guide(description: "Only for how many (count), average, biggest single (largest) or smallest single (smallest). Absent means sum",
-           .anyOf(RawQuery.Metric.rawValues))
+    @Guide(description: "count, average, largest or smallest only when asked; absent means sum", .anyOf(RawQuery.Metric.rawValues))
     var metric: String?
-    @Guide(description: "Only when the question names a period. Absent otherwise")
+    @Guide(description: "Only a period the question names")
     var period: PeriodSpec?
-    @Guide(description: "Only for compare: the period to compare with")
+    @Guide(description: "compare only: the other period")
     var comparePeriod: PeriodSpec?
-    @Guide(description: """
-        Only when asked to split by something, at most two. category, detailedCategory, merchant, \
-        account, fixedVariable, day (each calendar day), weekday (day of the week), \
-        dayOfMonth (1st to 31st), weekOfMonth, monthHalf (first or second half), month
-        """, .maximumCount(2), .element(.anyOf(RawQuery.Dimension.rawValues)))
+    @Guide(description: "Only when asked to split by something", .maximumCount(2), .element(.anyOf(RawQuery.Dimension.rawValues)))
     var groupBy: [String]?
-    @Guide(description: "A business or brand name exactly as said, for example Starbucks. Never a type of spending. Absent if none")
+    @Guide(description: "The business name the user said")
     var merchantText: String?
-    @Guide(description: "A type of spending as said, for example groceries or gas. Never a business name. Absent if none")
+    @Guide(description: "The type of spending the user said")
     var categoryText: String?
-    @Guide(description: "A bank or card as said, for example Chase. Absent if none")
+    @Guide(description: "The bank or card the user said")
     var accountText: String?
-    @Guide(description: "Only if asked about fixed bills (fixed) or everyday spending (variable)", .anyOf(RawQuery.FixedVariable.rawValues))
+    @Guide(description: "Only when bills, fixed, subscriptions, everyday or variable is said", .anyOf(RawQuery.FixedVariable.rawValues))
     var fixedVariable: String?
-    @Guide(description: "A dollar amount the user mentioned, about this much. Absent if none")
+    @Guide(description: "A dollar amount the user said")
     var approximateAmount: Double?
-    @Guide(description: "Only for at least this many dollars. Absent otherwise")
+    @Guide(description: "Only for an amount range such as over $50")
     var minAmount: Double?
-    @Guide(description: "Only for at most this many dollars. Absent otherwise")
+    @Guide(description: "Only for an amount range such as under $50")
     var maxAmount: Double?
-    @Guide(description: "True only if the user asks about pending purchases. Absent otherwise")
+    @Guide(description: "Only if pending is said")
     var pendingOnly: Bool?
-    @Guide(description: "True only if the user asks about purchases added by hand. Absent otherwise")
+    @Guide(description: "Only if added by hand is said")
     var manualOnly: Bool?
-    @Guide(description: "Only if the user gives a count of purchases to list. Absent otherwise", .range(1...10))
+    @Guide(description: "Only for a stated count such as top 3", .range(1...10))
     var limit: Int?
-    @Guide(description: "Order of a list. largestFirst: biggest or priciest first. newestFirst: most recent first. oldestFirst. Absent if not asked",
-           .anyOf(RawQuery.Sort.rawValues))
+    @Guide(description: "Only for a list", .anyOf(RawQuery.Sort.rawValues))
     var sort: String?
 }
 
 @available(iOS 27.0, *)
 extension QuerySpec {
-    /// The form as plain values. A word outside the allowed list (the guides should prevent
-    /// this) falls back to the safest meaning rather than failing: `unsupported` for the intent,
-    /// no value elsewhere.
-    var raw: RawQuery {
-        RawQuery(
-            intent: RawQuery.Intent(rawValue: intent) ?? .unsupported,
+    /// The form as plain values, checked against the question it answers. A word outside the
+    /// allowed list (the guides should prevent this) falls back to the safest meaning rather than
+    /// failing: `unsupported` for the intent, no value elsewhere. Fields the model fills in when
+    /// nothing asked for them are dropped: `false` flags, sort and limit outside a list, and names
+    /// that are empty, placeholders, or not in the question.
+    func raw(question: String) -> RawQuery {
+        let intent = RawQuery.Intent(rawValue: intent) ?? .unsupported
+        return RawQuery(
+            intent: intent,
             metric: metric.flatMap(RawQuery.Metric.init(rawValue:)),
             period: period?.raw,
             comparePeriod: comparePeriod?.raw,
             groupBy: (groupBy ?? []).compactMap(RawQuery.Dimension.init(rawValue:)),
-            merchantText: Self.name(merchantText),
-            categoryText: Self.name(categoryText),
-            accountText: Self.name(accountText),
+            merchantText: Self.name(merchantText, in: question),
+            categoryText: Self.name(categoryText, in: question),
+            accountText: Self.name(accountText, in: question),
             fixedVariable: fixedVariable.flatMap(RawQuery.FixedVariable.init(rawValue:)),
             approximateAmount: approximateAmount,
             minAmount: minAmount,
             maxAmount: maxAmount,
-            pendingOnly: pendingOnly,
-            manualOnly: manualOnly,
-            limit: limit,
-            sort: sort.flatMap(RawQuery.Sort.init(rawValue:))
+            pendingOnly: pendingOnly == true ? true : nil,
+            manualOnly: manualOnly == true ? true : nil,
+            limit: intent == .transactions ? limit : nil,
+            sort: intent == .transactions ? sort.flatMap(RawQuery.Sort.init(rawValue:)) : nil
         )
     }
-}
 
-@available(iOS 27.0, *)
-extension QuerySpec {
     /// Words the model writes instead of leaving a name field absent.
     private static let placeholders: Set<String> = ["unknown", "none", "n/a", "spending", "merchant", "category", "account"]
 
@@ -115,6 +100,30 @@ extension QuerySpec {
               !placeholders.contains(trimmed.lowercased()) else { return nil }
         return trimmed
     }
+
+    /// `name(_:)`, and nil when the question does not contain it.
+    static func name(_ text: String?, in question: String) -> String? {
+        guard let cleaned = name(text), mentions(question, cleaned) else { return nil }
+        return cleaned
+    }
+
+    /// Whether every word of `name` is in `question`, ignoring case, apostrophes and punctuation.
+    /// Words also match when one starts the other ("restaurant" and "restaurants", "eat" and
+    /// "eating") or share five letters ("groceries" and "grocery").
+    static func mentions(_ question: String, _ name: String) -> Bool {
+        let words = NameMatcher.normalized(question).split(separator: " ").map(String.init)
+        let wanted = NameMatcher.normalized(name).split(separator: " ").map(String.init)
+        guard !wanted.isEmpty else { return false }
+        return wanted.allSatisfy { target in words.contains { wordsAgree($0, target) } }
+    }
+
+    private static func wordsAgree(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let shortest = min(a.count, b.count)
+        guard shortest >= 3 else { return false }
+        let shared = zip(a, b).prefix { $0 == $1 }.count
+        return shared >= min(shortest, 5)
+    }
 }
 
 @available(iOS 27.0, *)
@@ -122,7 +131,11 @@ extension QuerySpec.PeriodSpec {
     /// nil when `kind` is not a known period.
     var raw: RawQuery.Period? {
         RawQuery.PeriodKind(rawValue: kind).map {
-            RawQuery.Period($0, monthsAgo: monthsAgo, month: month, day: day, weekday: weekday, nDays: nDays)
+            RawQuery.Period(
+                $0, monthsAgo: monthsAgo, month: month, day: day,
+                weekday: weekday.flatMap { Self.weekdayNames.firstIndex(of: $0.lowercased()) }.map { $0 + 1 },
+                nDays: nDays
+            )
         }
     }
 }
