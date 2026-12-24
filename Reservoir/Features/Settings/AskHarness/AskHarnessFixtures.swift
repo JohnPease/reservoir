@@ -1,0 +1,89 @@
+#if DEBUG
+import Foundation
+
+/// One phrasing of a catalog question and what the model's form should say for it. The
+/// expectations were written before the model was ever run on them.
+struct HarnessFixture: Identifiable, Equatable {
+    /// Catalog item number from the plan page.
+    var item: Int
+    var phrase: String
+    var expected: RawQueryExpectation
+    var id: String { "\(item): \(phrase)" }
+}
+
+/// The spike's catalog: wordings for plan items 1-16, 25-31, 35-38, 42 and 44-53. A plain list so
+/// later phases can add to it. Items the form cannot express yet (a year-over-year comparison,
+/// a date range inside a month) expect only what it can.
+enum AskHarnessFixtures {
+    private typealias P = RawQuery.Period
+
+    private static let thisMonth = P(.thisMonth)
+    private static let lastMonth = P(.monthsAgo, monthsAgo: 1)
+
+    private static func fixture(_ item: Int, _ phrase: String, _ expected: RawQueryExpectation) -> HarnessFixture {
+        HarnessFixture(item: item, phrase: phrase, expected: expected)
+    }
+
+    static let all: [HarnessFixture] = [
+        // Spending totals (P1)
+        fixture(1, "Where did most of my money go this month?", .init(intent: .breakdown, period: thisMonth, groupBy: [.category])),
+        fixture(1, "Where'd my money go?", .init(intent: .breakdown, groupBy: [.category])),
+        fixture(1, "What did I blow the most on so far this month?", .init(intent: .breakdown, period: thisMonth, groupBy: [.category])),
+        fixture(2, "Where did my money go last month?", .init(intent: .breakdown, period: lastMonth, groupBy: [.category])),
+        fixture(2, "Break down last month's spending by category", .init(intent: .breakdown, period: lastMonth, groupBy: [.category])),
+        fixture(3, "What did I spend the most on in October?", .init(intent: .breakdown, period: P(.namedMonth, month: 10), groupBy: [.category])),
+        fixture(3, "What did I blow the most on in October?", .init(intent: .breakdown, period: P(.namedMonth, month: 10), groupBy: [.category])),
+        fixture(4, "Why was my spending higher this month than last?", .init(intent: .compare, period: thisMonth)),
+        fixture(4, "How does this month compare to last month?", .init(intent: .compare, period: thisMonth)),
+        fixture(5, "Why was November lower than October?", .init(intent: .compare, period: P(.namedMonth, month: 11), comparePeriod: P(.namedMonth, month: 10))),
+        fixture(5, "Compare November with October", .init(intent: .compare, period: P(.namedMonth, month: 11), comparePeriod: P(.namedMonth, month: 10))),
+        fixture(6, "Who did I spend the most with this month?", .init(intent: .breakdown, period: thisMonth, groupBy: [.merchant])),
+        fixture(6, "Which stores got most of my money this month?", .init(intent: .breakdown, period: thisMonth, groupBy: [.merchant])),
+        fixture(7, "What were my biggest purchases last month?", .init(intent: .transactions, period: lastMonth, sort: .largestFirst)),
+        fixture(7, "Show my largest charges from last month", .init(intent: .transactions, period: lastMonth, sort: .largestFirst)),
+        fixture(8, "How much went to bills versus everyday spending?", .init(intent: .breakdown, groupBy: [.fixedVariable])),
+        fixture(9, "How much did I spend on food and drink this month?", .init(intent: .total, period: thisMonth, categoryText: ["food and drink", "food"])),
+        fixture(9, "What's my food and drink total so far this month?", .init(intent: .total, period: thisMonth, categoryText: ["food and drink", "food"])),
+        fixture(10, "How much on coffee this month?", .init(intent: .total, period: thisMonth, categoryText: ["coffee"])),
+        fixture(11, "How much did I spend in total last month?", .init(intent: .total, period: lastMonth)),
+        fixture(11, "What was my total spending last month?", .init(intent: .total, period: lastMonth)),
+        fixture(12, "How many times did I eat out this month?", .init(intent: .total, metric: .count, period: thisMonth, categoryText: ["restaurants", "restaurant", "eating out", "dining", "dining out"])),
+        fixture(12, "How many restaurant purchases have I made this month?", .init(intent: .total, metric: .count, period: thisMonth, categoryText: ["restaurants", "restaurant", "eating out", "dining"])),
+        fixture(13, "How much have I spent on my Chase card this month?", .init(intent: .total, period: thisMonth, accountText: ["chase"])),
+        fixture(14, "How much did I spend yesterday?", .init(intent: .total, period: P(.yesterday))),
+        fixture(14, "What did I spend yesterday?", .init(intent: .total, period: P(.yesterday))),
+        fixture(15, "What did I spend on December 3rd?", .init(intent: .total, period: P(.namedDay, month: 12, day: 3))),
+        fixture(15, "How much did I spend on the 3rd of December?", .init(intent: .total, period: P(.namedDay, month: 12, day: 3))),
+        fixture(16, "How much did I spend on Saturday?", .init(intent: .total, period: P(.weekdayAgo, weekday: 7))),
+        // Budget (P2)
+        fixture(25, "Am I on track this month?", .init(intent: .budget)),
+        fixture(25, "How's my budget looking?", .init(intent: .budget)),
+        fixture(26, "Am I going to go over?", .init(intent: .budget)),
+        fixture(26, "Will I blow my budget this month?", .init(intent: .budget)),
+        fixture(27, "Is it too early to tell if I'll go over budget?", .init(intent: .budget)),
+        fixture(28, "Did I hit my budget last month?", .init(intent: .budget)),
+        fixture(29, "When did I go over budget this month?", .init(intent: .budget)),
+        fixture(30, "How much can I spend today?", .init(intent: .budget)),
+        fixture(31, "How do I get back on track?", .init(intent: .budget)),
+        // Specific transactions (P3)
+        fixture(35, "What was that $84 charge on Tuesday?", .init(intent: .transactions, period: P(.weekdayAgo, weekday: 3), approximateAmount: 84)),
+        fixture(36, "When did I last pay Netflix?", .init(intent: .lastPurchase, merchantText: ["netflix"])),
+        fixture(37, "Show my Amazon purchases this month.", .init(intent: .transactions, period: thisMonth, merchantText: ["amazon"])),
+        fixture(37, "List what I bought at Amazon this month", .init(intent: .transactions, period: thisMonth, merchantText: ["amazon"])),
+        fixture(38, "How much do I pay for Spotify?", .init(intent: .lastPurchase, merchantText: ["spotify"])),
+        fixture(42, "Any pending charges?", .init(intent: .transactions, pendingOnly: true)),
+        fixture(42, "Do I have any pending purchases?", .init(intent: .transactions, pendingOnly: true)),
+        // Time of month and comparisons (P4)
+        fixture(44, "Do I spend more in the first or second half of the month?", .init(intent: .dayPattern, groupBy: [.monthHalf])),
+        fixture(45, "Which week of the month do I spend the most?", .init(intent: .dayPattern, groupBy: [.weekOfMonth])),
+        fixture(46, "Which days of the month do I spend the most?", .init(intent: .dayPattern, groupBy: [.dayOfMonth])),
+        fixture(47, "Which day of the week do I spend most on restaurants?", .init(intent: .dayPattern, groupBy: [.weekday], categoryText: ["restaurants", "restaurant", "dining"])),
+        fixture(48, "Did I spend more on groceries this December than last?", .init(intent: .compare, categoryText: ["groceries", "grocery"])),
+        fixture(49, "Compare the first two weeks of December with November's.", .init(intent: .compare)),
+        fixture(50, "How has my Amazon spending changed over 6 months?", .init(intent: .breakdown, groupBy: [.month], merchantText: ["amazon"])),
+        fixture(51, "Which card do I use most for restaurants?", .init(intent: .breakdown, groupBy: [.account], categoryText: ["restaurants", "restaurant", "dining"])),
+        fixture(52, "Break this month down by category and card.", .init(intent: .breakdown, period: thisMonth, groupBy: [.category, .account])),
+        fixture(53, "What's my average grocery trip?", .init(intent: .total, metric: .average, categoryText: ["groceries", "grocery"])),
+    ]
+}
+#endif

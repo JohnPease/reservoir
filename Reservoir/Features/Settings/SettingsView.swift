@@ -199,6 +199,18 @@ struct SettingsView: View {
 
                 BudgetWarningsSection()
 
+                #if DEBUG
+                if #available(iOS 27.0, *) {
+                    Section {
+                        NavigationLink("Ask Reservoir harness") { AskHarnessView() }
+                            .accessibilityIdentifier("settings.askHarness")
+                    } footer: {
+                        Text("Debug builds only. Tests how well the on-device model fills the question form.")
+                            .foregroundStyle(Color("ReservoirTextSecondary"))
+                    }
+                }
+                #endif
+
                 Section {
                     NavigationLink("Sync log") { SyncLogView() }
                         .accessibilityIdentifier("settings.syncLog")
