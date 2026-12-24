@@ -74,11 +74,12 @@ enum NameMatcher {
         )
     }
 
-    /// Lower case, punctuation removed (so "Trader Joe's" and "trader joes" agree), spaces collapsed.
+    /// Lower case with apostrophes dropped and other punctuation turned into spaces (so "Trader
+    /// Joe's" and "trader joes" agree), spaces collapsed.
     static func normalized(_ text: String) -> String {
-        let cleaned = text.lowercased().unicodeScalars.map { scalar -> Character in
-            CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : " "
-        }
+        let cleaned = text.lowercased().unicodeScalars
+            .filter { $0 != "'" && $0 != "\u{2019}" }
+            .map { scalar -> Character in CharacterSet.alphanumerics.contains(scalar) ? Character(scalar) : " " }
         return String(cleaned)
             .split(whereSeparator: { $0 == " " })
             .joined(separator: " ")

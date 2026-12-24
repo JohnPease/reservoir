@@ -87,12 +87,12 @@ enum SpendingQueryExecutor {
             .sorted { abs($0.change) != abs($1.change) ? abs($0.change) > abs($1.change) : $0.name < $1.name }
             .prefix(min(request.limit, maximumMovers))
             .map { row in
-                ComparisonResult.Mover(
+                PeriodComparison.Mover(
                     name: row.name, amount: row.amount, previousAmount: row.previousAmount,
                     topMerchant: topMerchant(of: row, month: request.period.start, entries: entries, dataset: dataset)
                 )
             }
-        return .comparison(ComparisonResult(
+        return .comparison(PeriodComparison(
             total: month.total, previousTotal: month.previousTotal,
             comparesPartialMonth: month.comparesPartialMonth, movers: Array(movers)
         ))

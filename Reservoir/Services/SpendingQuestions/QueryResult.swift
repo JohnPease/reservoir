@@ -8,7 +8,7 @@ enum QueryResult: Equatable, Sendable {
     case notYetSupported(RawQuery.Intent)
     case total(TotalResult)
     case breakdown(BreakdownResult)
-    case comparison(ComparisonResult)
+    case comparison(PeriodComparison)
     case transactions(TransactionsResult)
     case budget(BudgetFacts)
 }
@@ -35,7 +35,7 @@ struct BreakdownResult: Equatable, Sendable {
     var total: Decimal
 }
 
-struct ComparisonResult: Equatable, Sendable {
+struct PeriodComparison: Equatable, Sendable {
     struct Mover: Equatable, Sendable {
         var name: String
         var amount: Decimal

@@ -138,7 +138,7 @@ enum AnswerTemplates {
         ))
     }
 
-    private static func comparisonAnswer(_ comparison: ComparisonResult, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
+    private static func comparisonAnswer(_ comparison: PeriodComparison, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
         let filter = filterPhrase(request.filters)
         let other = request.comparePeriod.map(phrase.comparisonName) ?? "the month before"
         let otherName = comparison.comparesPartialMonth && request.comparePeriod?.isSameDaysSlice != true

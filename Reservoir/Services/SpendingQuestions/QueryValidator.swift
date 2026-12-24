@@ -189,7 +189,10 @@ enum QueryValidator {
         var kept: [RawQuery.Dimension]
         var fallback: RawQuery.Dimension?
         switch raw.intent {
-        case .breakdown, .compare:
+        case .breakdown:
+            kept = unique
+            fallback = .category
+        case .compare:
             kept = unique.filter { !timeDimensions.contains($0) }
             fallback = .category
         case .dayPattern:

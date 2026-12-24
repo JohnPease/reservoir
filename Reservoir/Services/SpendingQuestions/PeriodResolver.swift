@@ -19,7 +19,7 @@ enum PeriodResolver {
         _ raw: RawQuery.Period, now: Date, calendar: Calendar
     ) -> Swift.Result<Resolved, QueryRejection> {
         let today = calendar.startOfDay(for: now)
-        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else { return .failure(.impossibleDate) }
+        guard let tomorrow = dayStart(today, plus: 1, calendar) else { return .failure(.impossibleDate) }
         var clamps: [Clamp] = []
 
         func monthPeriod(_ kind: RawQuery.PeriodKind, containing date: Date) -> Swift.Result<Resolved, QueryRejection> {
@@ -27,7 +27,7 @@ enum PeriodResolver {
             return .success(make(kind, interval.start, interval.end, now: now, clamps: clamps))
         }
         func dayPeriod(_ kind: RawQuery.PeriodKind, _ day: Date) -> Swift.Result<Resolved, QueryRejection> {
-            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return .failure(.impossibleDate) }
+            guard let next = dayStart(day, plus: 1, calendar) else { return .failure(.impossibleDate) }
             return .success(make(kind, day, next, now: now, clamps: clamps))
         }
 
@@ -51,7 +51,7 @@ enum PeriodResolver {
         case .today:
             return dayPeriod(raw.kind, today)
         case .yesterday:
-            guard let day = calendar.date(byAdding: .day, value: -1, to: today) else { return .failure(.impossibleDate) }
+            guard let day = dayStart(today, plus: -1, calendar) else { return .failure(.impossibleDate) }
             return dayPeriod(raw.kind, day)
         case .namedDay:
             guard let month = raw.month, let day = raw.day, let date = mostRecent(month: month, day: day, today: today, calendar: calendar)
@@ -61,14 +61,14 @@ enum PeriodResolver {
             guard let weekday = raw.weekday, (1...7).contains(weekday) else { return .failure(.impossibleDate) }
             var back = (calendar.component(.weekday, from: today) - weekday + 7) % 7
             if back == 0 { back = 7 }
-            guard let day = calendar.date(byAdding: .day, value: -back, to: today) else { return .failure(.impossibleDate) }
+            guard let day = dayStart(today, plus: -back, calendar) else { return .failure(.impossibleDate) }
             return dayPeriod(raw.kind, day)
         case .thisWeek:
             guard let week = calendar.dateInterval(of: .weekOfYear, for: now) else { return .failure(.impossibleDate) }
             return .success(make(raw.kind, week.start, week.end, now: now, clamps: clamps))
         case .lastWeek:
             guard let week = calendar.dateInterval(of: .weekOfYear, for: now),
-                  let before = calendar.date(byAdding: .day, value: -1, to: week.start),
+                  let before = dayStart(week.start, plus: -1, calendar),
                   let previous = calendar.dateInterval(of: .weekOfYear, for: before)
             else { return .failure(.impossibleDate) }
             return .success(make(raw.kind, previous.start, previous.end, now: now, clamps: clamps))
@@ -76,7 +76,7 @@ enum PeriodResolver {
             let requested = raw.nDays ?? 7
             let days = min(max(requested, 1), maximumDays)
             if days != requested { clamps.append(.numberLimited) }
-            guard let start = calendar.date(byAdding: .day, value: -(days - 1), to: today) else { return .failure(.impossibleDate) }
+            guard let start = dayStart(today, plus: -(days - 1), calendar) else { return .failure(.impossibleDate) }
             return .success(make(raw.kind, start, tomorrow, now: now, clamps: clamps))
         }
     }
@@ -88,21 +88,21 @@ enum PeriodResolver {
     static func previousEquivalent(of period: ResolvedPeriod, now: Date, calendar: Calendar) -> ResolvedPeriod? {
         switch period.kind {
         case .thisMonth, .sinceMonthStart, .monthsAgo, .namedMonth:
-            guard let before = calendar.date(byAdding: .day, value: -1, to: period.start),
+            guard let before = dayStart(period.start, plus: -1, calendar),
                   let prior = calendar.dateInterval(of: .month, for: before)
             else { return nil }
             return sliced(prior: prior, of: period, kind: .monthsAgo, now: now, calendar: calendar)
         case .thisWeek, .lastWeek:
-            guard let before = calendar.date(byAdding: .day, value: -1, to: period.start),
+            guard let before = dayStart(period.start, plus: -1, calendar),
                   let prior = calendar.dateInterval(of: .weekOfYear, for: before)
             else { return nil }
             return sliced(prior: prior, of: period, kind: .lastWeek, now: now, calendar: calendar)
         case .today, .yesterday, .namedDay, .weekdayAgo:
-            guard let start = calendar.date(byAdding: .day, value: -1, to: period.start) else { return nil }
+            guard let start = dayStart(period.start, plus: -1, calendar) else { return nil }
             return ResolvedPeriod(kind: .namedDay, start: start, end: period.start, isInProgress: false)
         case .lastNDays:
             let days = calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 0
-            guard days > 0, let start = calendar.date(byAdding: .day, value: -days, to: period.start) else { return nil }
+            guard days > 0, let start = dayStart(period.start, plus: -days, calendar) else { return nil }
             return ResolvedPeriod(kind: .lastNDays, start: start, end: period.start, isInProgress: false)
         }
     }
@@ -115,12 +115,18 @@ enum PeriodResolver {
         var partial = false
         if period.isInProgress {
             let elapsed = (calendar.dateComponents([.day], from: period.start, to: calendar.startOfDay(for: now)).day ?? 0) + 1
-            if let sameDays = calendar.date(byAdding: .day, value: elapsed, to: prior.start), sameDays < prior.end {
+            if let sameDays = dayStart(prior.start, plus: elapsed, calendar), sameDays < prior.end {
                 end = sameDays
                 partial = true
             }
         }
         return ResolvedPeriod(kind: kind, start: prior.start, end: end, isInProgress: false, isSameDaysSlice: partial)
+    }
+
+    /// The start of the day `days` days from `date`'s day. Plain date arithmetic would keep the clock
+    /// time, which lands at 01:00 on days that start late because clocks moved forward at midnight.
+    private static func dayStart(_ date: Date, plus days: Int, _ calendar: Calendar) -> Date? {
+        calendar.date(byAdding: .day, value: days, to: date).map(calendar.startOfDay(for:))
     }
 
     private static func make(
