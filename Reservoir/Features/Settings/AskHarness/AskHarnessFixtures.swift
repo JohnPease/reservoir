@@ -85,5 +85,40 @@ enum AskHarnessFixtures {
         fixture(52, "Break this month down by category and card.", .init(intent: .breakdown, period: thisMonth, groupBy: [.category, .account])),
         fixture(53, "What's my average grocery trip?", .init(intent: .total, metric: .average, categoryText: ["groceries", "grocery"])),
     ]
+
+    /// Held-out wordings, written before round 4 tuning by someone not tuning the prompt. Never
+    /// tune the instructions or grounding rules against these; they measure generalisation.
+    static let heldOut: [HarnessFixture] = [
+        fixture(1, "Where has my cash been going this month?", .init(intent: .breakdown, period: thisMonth, groupBy: [.category])),
+        fixture(2, "Give me a category breakdown for last month", .init(intent: .breakdown, period: lastMonth, groupBy: [.category])),
+        fixture(3, "What were my top spending categories in September?", .init(intent: .breakdown, period: P(.namedMonth, month: 9), groupBy: [.category])),
+        fixture(4, "Am I spending more this month than last month?", .init(intent: .compare, period: thisMonth)),
+        fixture(5, "Was September more expensive than August?", .init(intent: .compare, period: P(.namedMonth, month: 9), comparePeriod: P(.namedMonth, month: 8))),
+        fixture(6, "Which merchants did I pay the most this month?", .init(intent: .breakdown, period: thisMonth, groupBy: [.merchant])),
+        fixture(7, "What were the five biggest things I bought last month?", .init(intent: .transactions, period: lastMonth, sort: .largestFirst, limit: 5)),
+        fixture(8, "How much of my spending last month was fixed bills?", .init(intent: .total, period: lastMonth, fixedVariable: .fixed)),
+        fixture(9, "What have I spent on groceries so far this month?", .init(intent: .total, period: thisMonth, categoryText: ["groceries", "grocery"])),
+        fixture(10, "How much did gas cost me last month?", .init(intent: .total, period: lastMonth, categoryText: ["gas"])),
+        fixture(11, "What's my total spend this month?", .init(intent: .total, period: thisMonth)),
+        fixture(12, "How many times did I fill up on gas this month?", .init(intent: .total, metric: .count, period: thisMonth, categoryText: ["gas"])),
+        fixture(14, "How much did I spend today?", .init(intent: .total, period: P(.today))),
+        fixture(15, "What did I spend on the 15th of November?", .init(intent: .total, period: P(.namedDay, month: 11, day: 15))),
+        fixture(16, "How much did I spend last Friday?", .init(intent: .total, period: P(.weekdayAgo, weekday: 6))),
+        fixture(25, "Am I under budget so far?", .init(intent: .budget)),
+        fixture(26, "Am I going to overspend this month?", .init(intent: .budget)),
+        fixture(28, "Did I stay within my budget last month?", .init(intent: .budget)),
+        fixture(30, "How much budget do I have left?", .init(intent: .budget)),
+        fixture(30, "How much more can I spend this month?", .init(intent: .budget)),
+        fixture(36, "When was my last grocery run?", .init(intent: .lastPurchase, categoryText: ["groceries", "grocery"])),
+        fixture(42, "Show me my pending transactions", .init(intent: .transactions, pendingOnly: true)),
+        fixture(37, "List my purchases from yesterday", .init(intent: .transactions, period: P(.yesterday))),
+        fixture(37, "What did I buy last week?", .init(intent: .transactions, period: P(.lastWeek))),
+        fixture(44, "Do I spend more early or late in the month?", .init(intent: .dayPattern, groupBy: [.monthHalf])),
+        fixture(47, "Which day of the week is my most expensive?", .init(intent: .dayPattern, groupBy: [.weekday])),
+        fixture(11, "How much have I spent in the last 7 days?", .init(intent: .total, period: P(.lastNDays, nDays: 7))),
+        fixture(6, "Break down this month by merchant", .init(intent: .breakdown, period: thisMonth, groupBy: [.merchant])),
+        fixture(0, "What's the weather like tomorrow?", .init(intent: .unsupported)),
+        fixture(0, "Send twenty dollars to Alex", .init(intent: .unsupported)),
+    ]
 }
 #endif

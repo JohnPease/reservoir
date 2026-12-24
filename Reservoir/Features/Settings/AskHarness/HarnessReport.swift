@@ -7,6 +7,14 @@ import Foundation
 /// `QueryResult`, validation matches or resolved names, clamps or dataset dates. It holds only the
 /// model's form output for the (synthetic) fixture phrase, scoring, timings and token counts. It is
 /// built from `HarnessOutcome`, which carries none of the store-derived data, to keep that true.
+/// The phrase lists the harness can run: the tuned catalog, and a held-out list that nothing is tuned against.
+enum HarnessSet: String, Encodable {
+    case catalog, heldOut
+
+    var fixtures: [HarnessFixture] { self == .catalog ? AskHarnessFixtures.all : AskHarnessFixtures.heldOut }
+    var reportFileName: String { self == .catalog ? "ask-harness-results.json" : "ask-harness-heldout.json" }
+}
+
 struct HarnessReport: Encodable {
     struct Score: Encodable {
         var total: Int
@@ -66,6 +74,8 @@ struct HarnessReport: Encodable {
         var produced: Produced?
     }
 
+    /// Which phrase list was run.
+    var set: HarnessSet
     var generatedAt: String
     var appBuild: String
     var osVersion: String
@@ -76,7 +86,8 @@ struct HarnessReport: Encodable {
     var endToEndScore: Score
     var outcomes: [Outcome]
 
-    init(outcomes source: [HarnessOutcome], generatedAt: Date, appBuild: String, osVersion: String) {
+    init(outcomes source: [HarnessOutcome], set: HarnessSet = .catalog, generatedAt: Date, appBuild: String, osVersion: String) {
+        self.set = set
         self.generatedAt = ISO8601DateFormatter().string(from: generatedAt)
         self.appBuild = appBuild
         self.osVersion = osVersion

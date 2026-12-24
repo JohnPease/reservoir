@@ -79,13 +79,18 @@ struct AskHarnessView: View {
 
     private func catalogSection(_ model: AskHarnessModel) -> some View {
         Section("Catalog (\(AskHarnessFixtures.all.count) phrasings)") {
-            Button(model.isRunning ? "Running \(model.progress)/\(AskHarnessFixtures.all.count)" : "Run catalog") {
+            Button(model.isRunning ? "Running \(model.progress)/\(model.runCount)" : "Run catalog") {
                 Task { await model.runCatalog() }
             }
             .disabled(model.isRunning)
             .accessibilityIdentifier("askHarness.runCatalog")
+            Button("Run held-out (\(AskHarnessFixtures.heldOut.count) phrasings)") {
+                Task { await model.runHeldOut() }
+            }
+            .disabled(model.isRunning)
+            .accessibilityIdentifier("askHarness.runHeldOut")
             if let url = model.reportURL {
-                Text("Saved to Documents/\(AskHarnessModel.reportFileName)").font(.footnote)
+                Text("Saved to Documents/\(model.reportURL?.lastPathComponent ?? AskHarnessModel.reportFileName)").font(.footnote)
                     .accessibilityIdentifier("askHarness.reportCaption")
                 ShareLink(item: url) { Text("Share results") }
                     .accessibilityIdentifier("askHarness.shareResults")

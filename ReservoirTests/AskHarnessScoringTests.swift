@@ -254,5 +254,23 @@ final class AskHarnessScoringTests: XCTestCase {
         XCTAssertEqual(endToEnd(expected, RawQuery(intent: .total)), ["intent"])
         XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .total, fixedVariable: .fixed), RawQuery(intent: .budget)), ["intent", "fixedVariable"])
     }
+
+    func test_heldOutPhrasesAreDisjointFromTheCatalogAndExpectSomething() {
+        let catalog = Set(AskHarnessFixtures.all.map { $0.phrase.lowercased() })
+        let heldOut = AskHarnessFixtures.heldOut
+        XCTAssertGreaterThanOrEqual(heldOut.count, 25)
+        XCTAssertEqual(Set(heldOut.map(\.phrase)).count, heldOut.count)
+        for fixture in heldOut {
+            XCTAssertFalse(catalog.contains(fixture.phrase.lowercased()), fixture.phrase)
+            XCTAssertNotEqual(fixture.expected, RawQueryExpectation(), fixture.phrase)
+        }
+    }
+
+    func test_eachSetHasItsOwnFixturesAndFile() {
+        XCTAssertEqual(HarnessSet.catalog.fixtures.count, AskHarnessFixtures.all.count)
+        XCTAssertEqual(HarnessSet.heldOut.fixtures.count, AskHarnessFixtures.heldOut.count)
+        XCTAssertEqual(HarnessSet.catalog.reportFileName, "ask-harness-results.json")
+        XCTAssertEqual(HarnessSet.heldOut.reportFileName, "ask-harness-heldout.json")
+    }
 }
 #endif

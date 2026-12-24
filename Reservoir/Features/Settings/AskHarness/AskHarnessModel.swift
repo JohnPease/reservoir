@@ -24,7 +24,10 @@ final class AskHarnessModel {
     @ObservationIgnored private let calendar: Calendar
     @ObservationIgnored private let reportDirectory: URL?
 
-    static let reportFileName = "ask-harness-results.json"
+    static let reportFileName = HarnessSet.catalog.reportFileName
+    static let heldOutReportFileName = HarnessSet.heldOut.reportFileName
+    /// How many phrases the current or last run has.
+    private(set) var runCount = AskHarnessFixtures.all.count
 
     init(
         service: LiveSpendingAnswerService,
@@ -46,12 +49,13 @@ final class AskHarnessModel {
     }
 
     /// Runs every fixture in order; results appear as they finish.
-    func runCatalog(_ fixtures: [HarnessFixture] = AskHarnessFixtures.all) async {
+    func runCatalog(_ fixtures: [HarnessFixture] = AskHarnessFixtures.all, set: HarnessSet = .catalog) async {
         guard !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
         outcomes = []
         progress = 0
+        runCount = fixtures.count
         reportURL = nil
         reportError = nil
         for fixture in fixtures {
@@ -59,19 +63,24 @@ final class AskHarnessModel {
             outcomes.append(outcome(for: fixture, trace: trace))
             progress += 1
         }
-        saveReport()
+        saveReport(set)
+    }
+
+    /// Runs the held-out phrases, whose report goes to its own file.
+    func runHeldOut() async {
+        await runCatalog(HarnessSet.heldOut.fixtures, set: .heldOut)
     }
 
     /// Writes the catalog results to `Documents/ask-harness-results.json` (atomic overwrite).
-    private func saveReport() {
+    private func saveReport(_ set: HarnessSet) {
         guard let reportDirectory else {
             reportError = "no Documents directory"
             return
         }
-        let url = reportDirectory.appendingPathComponent(Self.reportFileName)
+        let url = reportDirectory.appendingPathComponent(set.reportFileName)
         do {
             let report = HarnessReport(
-                outcomes: outcomes, generatedAt: now(),
+                outcomes: outcomes, set: set, generatedAt: now(),
                 appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
                 osVersion: ProcessInfo.processInfo.operatingSystemVersionString
             )

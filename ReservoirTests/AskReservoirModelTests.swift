@@ -52,7 +52,7 @@ final class AskReservoirModelTests: XCTestCase {
 
     func test_instructionsNeverQuoteACatalogPhrase() {
         let instructions = Service.instructions.lowercased()
-        for fixture in AskHarnessFixtures.all {
+        for fixture in AskHarnessFixtures.all + AskHarnessFixtures.heldOut {
             XCTAssertFalse(instructions.contains(fixture.phrase.lowercased()), "instructions quote: \(fixture.phrase)")
         }
     }

@@ -39,6 +39,7 @@ final class HarnessReportTests: XCTestCase {
             appBuild: "42", osVersion: "Version 27.0"
         )
         let root = try json(report)
+        XCTAssertEqual(root["set"] as? String, "catalog")
         XCTAssertEqual(root["generatedAt"] as? String, "1970-01-01T00:00:00Z")
         XCTAssertEqual(root["appBuild"] as? String, "42")
         XCTAssertEqual(root["osVersion"] as? String, "Version 27.0")
@@ -132,6 +133,11 @@ final class HarnessReportTests: XCTestCase {
         XCTAssertEqual((root["score"] as? [String: Any])?["passed"] as? Int, 1, "the raw score stays")
     }
 
+    func test_reportNamesTheSetItCameFrom() throws {
+        let held = HarnessReport(outcomes: [], set: .heldOut, generatedAt: Date(timeIntervalSince1970: 0), appBuild: "1", osVersion: "x")
+        XCTAssertEqual(try json(held)["set"] as? String, "heldOut")
+    }
+
     func test_failedTraceCarriesItsTokens() {
         var trace = SpendingAnswerTrace.fixed(
             SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "modelError"
@@ -164,6 +170,22 @@ final class HarnessReportTests: XCTestCase {
         XCTAssertEqual(model.reportURL, url)
         let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
         XCTAssertEqual((root?["outcomes"] as? [Any])?.count, 1)
+    }
+
+    func test_runHeldOutWritesItsOwnFile() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("needs the on-device model to run the held-out set")
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: dir
+        )
+        await model.runCatalog(Array(AskHarnessFixtures.heldOut.prefix(1)), set: .heldOut)
+        XCTAssertEqual(model.reportURL, dir.appendingPathComponent("ask-harness-heldout.json"))
+        XCTAssertEqual(model.runCount, 1)
     }
 
     func test_unwritableDirectoryIsReportedNotFatal() async throws {
