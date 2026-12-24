@@ -74,15 +74,12 @@ extension QuerySpec {
     /// failing: `unsupported` for the intent, no value elsewhere. Dropped as ungrounded: `false`
     /// flags, pending or manual without their words, fixed/variable without bills or everyday, amounts
     /// in a question with no digit, sort and limit outside a list, and names the question does not
-    /// contain. An explicit date in the question replaces the period (`periodFromDate`), and a day
-    /// pattern with no time grouping gets one from the question's words.
+    /// contain. An explicit date in the question replaces the period (`periodFromDate`), and
+    /// `QuestionGrounding.refine` settles the shape the question's words decide.
     func grounded(question: String, calendar: Calendar = .current) -> (raw: RawQuery, periodFromDate: Bool) {
         let intent = RawQuery.Intent(rawValue: intent) ?? .unsupported
         let hasNumber = QuestionGrounding.mentionsNumber(question)
-        var groups = (groupBy ?? []).compactMap(RawQuery.Dimension.init(rawValue:))
-        if intent == .dayPattern, !groups.contains(where: QueryValidator.timeDimensions.contains) {
-            groups = [QuestionGrounding.dayPatternDimension(question)]
-        }
+        let groups = (groupBy ?? []).compactMap(RawQuery.Dimension.init(rawValue:))
         var period = period?.raw
         var periodFromDate = false
         if let day = QuestionGrounding.explicitDay(in: question, calendar: calendar),
@@ -109,7 +106,7 @@ extension QuerySpec {
             limit: intent == .transactions ? limit : nil,
             sort: intent == .transactions ? sort.flatMap(RawQuery.Sort.init(rawValue:)) : nil
         )
-        return (raw, periodFromDate)
+        return (QuestionGrounding.refine(raw, question: question, periodFromDate: periodFromDate), periodFromDate)
     }
 
     /// Words the model writes instead of leaving a name field absent.

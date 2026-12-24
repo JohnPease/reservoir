@@ -11,7 +11,7 @@ enum QuestionGrounding {
     private static let manualWords: Set<String> = ["manual", "manually", "cash"]
     private static let manualPhrases = ["by hand", "added myself"]
 
-    private static func words(_ question: String) -> [String] {
+    fileprivate static func words(_ question: String) -> [String] {
         NameMatcher.normalized(question).split(separator: " ").map(String.init)
     }
 
@@ -95,9 +95,126 @@ enum QuestionGrounding {
     static func dayPatternDimension(_ question: String) -> RawQuery.Dimension {
         let padded = " " + NameMatcher.normalized(question) + " "
         func has(_ phrases: [String]) -> Bool { phrases.contains { padded.contains(" \($0) ") } }
-        if has(["half", "halves"]) { return .monthHalf }
+        if has(["half", "halves", "early or late in the month", "start or end of the month", "beginning or end of the month"]) {
+            return .monthHalf
+        }
         if has(["week of the month", "weeks of the month", "which week"]) { return .weekOfMonth }
         if has(["day of the month", "days of the month"]) { return .dayOfMonth }
         return .weekday
+    }
+}
+
+// MARK: - Intent and shape rules
+
+extension QuestionGrounding {
+    private static let splitWords: Set<String> = ["which", "by", "per", "each", "breakdown", "split", "broken"]
+    private static let fixedWords: Set<String> = ["bill", "bills", "fixed", "recurring", "subscription", "subscriptions"]
+    private static let variableWords: Set<String> = ["everyday", "variable", "discretionary"]
+    private static let superlativeWords: Set<String> = ["most", "more", "least", "less", "highest", "lowest", "biggest"]
+    private static let chargeWords: Set<String> = [
+        "charge", "charges", "purchase", "purchases", "transaction", "transactions", "payment", "payments",
+    ]
+    private static let averageWords: Set<String> = ["average", "avg", "averages", "typical"]
+
+    private static let months: [(month: Int, names: [String])] = [
+        (1, ["january", "jan"]), (2, ["february", "feb"]), (3, ["march", "mar"]), (4, ["april", "apr"]),
+        (5, ["may"]), (6, ["june", "jun"]), (7, ["july", "jul"]), (8, ["august", "aug"]),
+        (9, ["september", "sept", "sep"]), (10, ["october", "oct"]), (11, ["november", "nov"]), (12, ["december", "dec"]),
+    ]
+    /// Month names that are also ordinary words: counted only when capitalised after the first word.
+    private static let ambiguousMonths: Set<String> = ["may", "march", "mar"]
+
+    private static func padded(_ question: String) -> String { " " + NameMatcher.normalized(question) + " " }
+
+    private static func hasPhrase(_ question: String, _ phrases: [String]) -> Bool {
+        let text = padded(question)
+        return phrases.contains { text.contains(" \($0) ") }
+    }
+
+    private static func hasWord(_ question: String, _ wanted: Set<String>) -> Bool {
+        !wanted.isDisjoint(with: words(question))
+    }
+
+    /// The months a question names, in order of mention, each once. "May" and "March" count only
+    /// when capitalised after the first word, so "may I spend" and "march" the verb do not.
+    static func monthsMentioned(_ question: String) -> [Int] {
+        let tokens = question.split(whereSeparator: { !$0.isLetter }).map(String.init)
+        var found: [Int] = []
+        for (index, token) in tokens.enumerated() {
+            let lower = token.lowercased()
+            guard let month = months.first(where: { $0.names.contains(lower) })?.month else { continue }
+            if ambiguousMonths.contains(lower), index == 0 || !(token.first?.isUppercase ?? false) { continue }
+            if !found.contains(month) { found.append(month) }
+        }
+        return found
+    }
+
+    /// Fixes the shape of a grounded form with rules the question's words settle, whatever the model
+    /// chose: split words and counts, averages, two named months, day patterns, card splits,
+    /// bills versus everyday, a charge with an amount, and "what do I pay for X". `periodFromDate`
+    /// is true when an explicit date already set the period.
+    static func refine(_ input: RawQuery, question: String, periodFromDate: Bool) -> RawQuery {
+        var raw = input
+        let answersNothingElse = raw.intent == .budget || raw.intent == .unsupported
+        guard !answersNothingElse else { return raw }
+        let hasSplitWord = hasWord(question, splitWords)
+
+        // Day patterns: "which half", "week of the month", "day of the week ... most".
+        let wantsWeekday = hasPhrase(question, ["day of the week", "days of the week", "weekday", "weekdays"])
+            && hasWord(question, superlativeWords) && !hasWord(question, splitWords.subtracting(["which"]))
+        let dayPhrases = ["half of the month", "first half", "second half", "early or late in the month", "start or end of the month",
+                          "week of the month", "weeks of the month", "day of the month", "days of the month"]
+        if raw.intent != .lastPurchase, raw.intent != .dayPattern, hasPhrase(question, dayPhrases) || wantsWeekday {
+            raw.intent = .dayPattern
+        }
+        if raw.intent == .dayPattern, !raw.groupBy.contains(where: QueryValidator.timeDimensions.contains) {
+            raw.groupBy = [dayPatternDimension(question)]
+        }
+
+        // Bills versus everyday spending is a split, not a filter.
+        if hasWord(question, fixedWords), hasWord(question, variableWords) || hasPhrase(question, ["day to day"]) {
+            raw.intent = .breakdown
+            raw.groupBy = [.fixedVariable]
+            raw.fixedVariable = nil
+        }
+
+        // Which card or account.
+        if hasPhrase(question, ["which card", "which account", "what card", "by card", "by account", "per card", "per account"]),
+           [.total, .breakdown, .compare].contains(raw.intent) {
+            if raw.intent == .total { raw.intent = .breakdown }
+            if !raw.groupBy.contains(.account) { raw.groupBy.append(.account) }
+        }
+
+        // "How many restaurant purchases" is one number, not a breakdown.
+        if raw.metric == .count, raw.intent == .breakdown, !hasSplitWord {
+            raw.intent = .total
+            raw.groupBy = []
+        }
+
+        if hasWord(question, averageWords) { raw.metric = .average }
+
+        // Two named months compared: first mentioned is the period.
+        let named = monthsMentioned(question)
+        if raw.intent == .compare, named.count == 2, !periodFromDate {
+            raw.period = RawQuery.Period(.namedMonth, month: named[0])
+            raw.comparePeriod = RawQuery.Period(.namedMonth, month: named[1])
+        }
+
+        // "That $84 charge" is a list of transactions.
+        if raw.approximateAmount != nil, raw.intent == .lastPurchase || raw.intent == .total, hasWord(question, chargeWords) {
+            raw.intent = .transactions
+        }
+
+        // "What do I pay for Spotify" asks for the last charge.
+        if raw.intent == .total, raw.merchantText != nil, raw.period == nil, asksWhatItCosts(question) {
+            raw.intent = .lastPurchase
+        }
+        return raw
+    }
+
+    private static func asksWhatItCosts(_ question: String) -> Bool {
+        let text = NameMatcher.normalized(question)
+        return [#"\bdo i pay for\b"#, #"\bdoes (?:\w+ ){0,3}cost me\b"#, #"\bwhats my (?:\w+ ){0,3}subscription\b"#]
+            .contains { text.range(of: $0, options: .regularExpression) != nil }
     }
 }
