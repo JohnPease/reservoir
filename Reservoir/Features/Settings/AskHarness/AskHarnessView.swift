@@ -69,7 +69,8 @@ struct AskHarnessView: View {
                 dataset \(format(timings.datasetBuild))  model \(format(timings.model))  \
                 execute \(format(timings.execute))  total \(format(timings.total))
                 tokens in \(trace.inputTokens.map(String.init) ?? "-")  out \(trace.outputTokens.map(String.init) ?? "-")  \
-                schema \(trace.schemaTokens.map(String.init) ?? "-")
+                schema \(trace.schemaTokens.map(String.init) ?? "-")  \
+                instructions \(trace.instructionTokens.map(String.init) ?? "-")
                 """)
         }
     }

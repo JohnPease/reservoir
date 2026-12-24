@@ -22,7 +22,7 @@ final class HarnessReportTests: XCTestCase {
         let passing = HarnessOutcome(
             fixture: fixture(1, RawQueryExpectation(intent: .budget)),
             produced: RawQuery(intent: .budget), differences: [], seconds: 1.5, failure: nil,
-            inputTokens: 100, outputTokens: 20, schemaTokens: 300
+            inputTokens: 100, outputTokens: 20, schemaTokens: 300, instructionTokens: 900
         )
         let missed = HarnessOutcome(
             fixture: fixture(2, RawQueryExpectation(merchantText: ["Zorblax"])),
@@ -43,6 +43,7 @@ final class HarnessReportTests: XCTestCase {
         XCTAssertEqual(root["appBuild"] as? String, "42")
         XCTAssertEqual(root["osVersion"] as? String, "Version 27.0")
         XCTAssertEqual(root["schemaTokens"] as? Int, 300)
+        XCTAssertEqual(root["instructionTokens"] as? Int, 900)
         let score = try XCTUnwrap(root["score"] as? [String: Any])
         XCTAssertEqual(score["total"] as? Int, 3)
         XCTAssertEqual(score["passed"] as? Int, 1)
@@ -101,6 +102,7 @@ final class HarnessReportTests: XCTestCase {
             SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "modelError"
         )
         trace.schemaTokens = 7
+        trace.instructionTokens = 8
         let model = AskHarnessModel(
             service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
             reportDirectory: nil
@@ -108,6 +110,7 @@ final class HarnessReportTests: XCTestCase {
         let outcome = model.outcome(for: fixture(1, RawQueryExpectation()), trace: trace)
         XCTAssertEqual(outcome.failure, "modelError")
         XCTAssertEqual(outcome.schemaTokens, 7)
+        XCTAssertEqual(outcome.instructionTokens, 8)
     }
 
     func test_runCatalogWritesTheReportToTheInjectedDirectory() async throws {

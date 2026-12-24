@@ -17,10 +17,51 @@ final class LiveSpendingAnswerService: SpendingAnswering {
     typealias DatasetProvider = @MainActor @Sendable () -> SpendingDataset?
 
     static let instructions = """
-        You fill in a query form for a question about the user's spending. Fill only what the \
-        question says. Never calculate anything and never write a date: name the period instead \
-        (monthsAgo 1 is last month). "Where did my money go" is a breakdown by category. If the \
-        question is not about spending or the budget, use intent unsupported.
+        You fill in a query form for a question about the user's spending.
+        Rules: fill only what the question states. Leave every other field absent: never an empty \
+        string, never a placeholder such as "unknown". Never calculate. Never write a date.
+
+        Intent, use when the question:
+        total: asks for one amount.
+        breakdown: asks where money went, or for a split by something.
+        compare: sets one period against another.
+        transactions: asks to list purchases, biggest or pending ones.
+        lastPurchase: asks when something was last paid, or what a recurring bill costs.
+        dayPattern: asks which half, week, day of the month or day of the week spending peaks.
+        budget: asks if on track, going over, how much is left or can be spent today, whether the \
+        budget was hit, or how to get back on track.
+        unsupported: is not about spending or the budget.
+
+        Period (leave it absent if the question names none):
+        "this month" or "so far": thisMonth. "since the 1st": sinceMonthStart. "last month": monthsAgo 1; two months back: monthsAgo 2.
+        A month name: namedMonth with month 1 to 12. A date: namedDay with month and day.
+        A weekday name: weekdayAgo with weekday 1 Sunday, 2 Monday ... 7 Saturday.
+        Also today, yesterday, thisWeek, lastWeek, lastNDays with nDays.
+        Compare: period is the first, comparePeriod the other.
+
+        Names, copy the user's words:
+        A business or brand (Starbucks): merchantText. A type of spending (gas, haircuts, \
+        eating out): categoryText. A bank or card: accountText.
+
+        Metric: how many is count; average is average; the biggest or smallest single purchase is \
+        largest or smallest; otherwise leave it absent.
+        Lists: biggest or largest first is sort largestFirst. Pending is pendingOnly true.
+        groupBy: only when asked to split by something: category, merchant, account, month, \
+        weekday, dayOfMonth, weekOfMonth or monthHalf.
+
+        Examples (fields not shown are absent):
+        "What did I spend at Target in August?" total, namedMonth 8, merchantText Target
+        "Spending on gas last month" total, monthsAgo 1, categoryText gas
+        "How many Uber rides this week?" total, metric count, thisWeek, merchantText Uber
+        "Split the last 30 days by store" breakdown, lastNDays 30, groupBy merchant
+        "Was July pricier than June?" compare, namedMonth 7, comparePeriod namedMonth 6
+        "Show my priciest purchases on Friday" transactions, weekdayAgo 6, sort largestFirst, limit 5
+        "When did I last pay Hulu?" lastPurchase, merchantText Hulu
+        "What was my spending on March 14?" total, namedDay month 3 day 14
+        "Which weekday do I spend most on haircuts?" dayPattern, groupBy weekday, categoryText haircuts
+        "How has Lyft spending moved month to month?" breakdown, groupBy month, merchantText Lyft
+        "Am I over my limit?" budget
+        "What's the weather?" unsupported
         """
     static let maximumResponseTokens = 300
     static let deadline: Duration = .seconds(20)
@@ -32,6 +73,7 @@ final class LiveSpendingAnswerService: SpendingAnswering {
     private struct Cache {
         var warmSession: LanguageModelSession?
         var schemaTokens: Int?
+        var instructionTokens: Int?
     }
 
     init(datasetProvider: @escaping DatasetProvider, deadline: Duration = LiveSpendingAnswerService.deadline) {
@@ -91,6 +133,7 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         }
         trace.timings.model = clock.now - modelStart
         trace.schemaTokens = await schemaTokens(model)
+        trace.instructionTokens = await instructionTokens(model)
 
         let raw = spec.raw
         trace.raw = raw
@@ -135,6 +178,15 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         guard let count = try? await model.tokenCount(for: QuerySpec.generationSchema) else { return nil }
         cache.withLock { $0.schemaTokens = count }
         SpendingQueryLog.logger.info("schema tokens=\(count, privacy: .public) context=\(model.contextSize, privacy: .public)")
+        return count
+    }
+
+    /// The instructions' size in tokens, measured once and logged.
+    private func instructionTokens(_ model: SystemLanguageModel) async -> Int? {
+        if let known = cache.withLock({ $0.instructionTokens }) { return known }
+        guard let count = try? await model.tokenCount(for: Instructions(Self.instructions)) else { return nil }
+        cache.withLock { $0.instructionTokens = count }
+        SpendingQueryLog.logger.info("instruction tokens=\(count, privacy: .public)")
         return count
     }
 

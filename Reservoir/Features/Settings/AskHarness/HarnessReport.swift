@@ -53,6 +53,7 @@ struct HarnessReport: Encodable {
     var appBuild: String
     var osVersion: String
     var schemaTokens: Int?
+    var instructionTokens: Int?
     var score: Score
     var outcomes: [Outcome]
 
@@ -62,6 +63,7 @@ struct HarnessReport: Encodable {
         self.appBuild = appBuild
         self.osVersion = osVersion
         schemaTokens = source.lazy.compactMap(\.schemaTokens).first
+        instructionTokens = source.lazy.compactMap(\.instructionTokens).first
         self.score = Score(
             total: score.total, passed: score.passed, specAccuracy: score.specAccuracy,
             criticalTotal: score.criticalTotal, criticalPassed: score.criticalPassed,

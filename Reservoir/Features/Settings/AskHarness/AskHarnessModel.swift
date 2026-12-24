@@ -87,14 +87,16 @@ final class AskHarnessModel {
             return HarnessOutcome(
                 fixture: fixture, produced: nil, differences: [], seconds: trace.timings.total.seconds,
                 failure: trace.failure ?? "no form",
-                inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens
+                inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens,
+                instructionTokens: trace.instructionTokens
             )
         }
         return HarnessOutcome(
             fixture: fixture, produced: raw,
             differences: HarnessScoring.differences(expected: fixture.expected, produced: raw, now: now(), calendar: calendar),
             seconds: trace.timings.model.seconds, failure: nil,
-            inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens
+            inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens,
+            instructionTokens: trace.instructionTokens
         )
     }
 }

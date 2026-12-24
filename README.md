@@ -1420,8 +1420,12 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   (`AskHarnessFixtures`, expectations written before running) and scores spec accuracy, the budget/this
   month/last month/yesterday group, name matching and latency. It runs on the phone's real data. Each
   catalog run also writes `Documents/ask-harness-results.json` in the app sandbox (`HarnessReport`: scores,
-  timings, token counts and the model's form output for each synthetic phrase, never answers, amounts or
+  timings, token counts (input, output, schema and instructions) and the model's form output for each synthetic phrase, never answers, amounts or
   anything else from the store); share it from the screen or pull it with `xcrun devicectl device copy from`.
+- **Prompt.** `LiveSpendingAnswerService.instructions` lists every intent, period kind, name rule and metric with
+  worked examples that deliberately avoid the catalog's wording; the `QuerySpec` guides describe every allowed
+  value, `groupBy` elements are constrained to `RawQuery.Dimension`, and `QuerySpec.raw` drops empty or
+  placeholder names.
 
 ## Technical details
 

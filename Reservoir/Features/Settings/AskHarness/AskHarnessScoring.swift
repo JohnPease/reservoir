@@ -38,6 +38,7 @@ struct HarnessOutcome: Identifiable {
     var inputTokens: Int?
     var outputTokens: Int?
     var schemaTokens: Int?
+    var instructionTokens: Int?
     var id: String { fixture.id }
     var passed: Bool { failure == nil && differences.isEmpty }
 }

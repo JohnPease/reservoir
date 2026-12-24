@@ -50,6 +50,46 @@ final class AskReservoirModelTests: XCTestCase {
         XCTAssertEqual(QuerySpec(intent: "total").raw.groupBy, [])
     }
 
+    func test_instructionsNeverQuoteACatalogPhrase() {
+        let instructions = Service.instructions.lowercased()
+        for fixture in AskHarnessFixtures.all {
+            XCTAssertFalse(instructions.contains(fixture.phrase.lowercased()), "instructions quote: \(fixture.phrase)")
+        }
+    }
+
+    func test_instructionsNameEveryIntentAndPeriodKind() {
+        for word in RawQuery.Intent.rawValues {
+            XCTAssertTrue(Service.instructions.contains(word), "missing intent \(word)")
+        }
+        for word in RawQuery.PeriodKind.rawValues {
+            XCTAssertTrue(Service.instructions.contains(word), "missing period kind \(word)")
+        }
+    }
+
+    func test_emptyWhitespaceAndPlaceholderNamesBecomeNil() {
+        for junk in ["", "   ", "\n", "unknown", "None", "N/A", "Spending", " merchant ", "CATEGORY", "account"] {
+            let raw = QuerySpec(intent: "total", merchantText: junk, categoryText: junk, accountText: junk).raw
+            XCTAssertNil(raw.merchantText, "merchant \(junk.debugDescription)")
+            XCTAssertNil(raw.categoryText, "category \(junk.debugDescription)")
+            XCTAssertNil(raw.accountText, "account \(junk.debugDescription)")
+        }
+    }
+
+    func test_realNamesSurviveCleanupTrimmed() {
+        let raw = QuerySpec(intent: "total", merchantText: " Netflix ", categoryText: "spending money", accountText: "Chase").raw
+        XCTAssertEqual(raw.merchantText, "Netflix")
+        XCTAssertEqual(raw.categoryText, "spending money")
+        XCTAssertEqual(raw.accountText, "Chase")
+    }
+
+    func test_groupByIsConstrainedInTheSchemaToTheDimensions() throws {
+        let schema = try JSONEncoder().encode(QuerySpec.generationSchema)
+        let text = try XCTUnwrap(String(data: schema, encoding: .utf8))
+        for dimension in RawQuery.Dimension.rawValues {
+            XCTAssertTrue(text.contains("\"\(dimension)\""), "schema lacks \(dimension)")
+        }
+    }
+
     func test_theFormListsEveryAllowedIntentAndPeriod() {
         XCTAssertEqual(RawQuery.Intent.rawValues.count, 8)
         XCTAssertEqual(RawQuery.PeriodKind.rawValues.count, 11)

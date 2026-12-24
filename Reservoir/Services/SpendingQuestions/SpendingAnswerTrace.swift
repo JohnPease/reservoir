@@ -18,10 +18,11 @@ struct SpendingAnswerTrace: Sendable {
     var timings = Timings()
     /// Why no answer came from the pipeline, as an enum case name (never question text).
     var failure: String?
-    /// Tokens the model read and wrote, and the size of the query form's schema.
+    /// Tokens the model read and wrote, and the sizes of the query form's schema and the instructions.
     var inputTokens: Int?
     var outputTokens: Int?
     var schemaTokens: Int?
+    var instructionTokens: Int?
 
     /// A trace that ends at a fixed line.
     static func fixed(_ answer: SpendingAnswer, failure: String, timings: Timings = Timings()) -> SpendingAnswerTrace {
