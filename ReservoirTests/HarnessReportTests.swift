@@ -1,0 +1,145 @@
+#if DEBUG
+import FoundationModels
+import XCTest
+@testable import Reservoir
+
+@available(iOS 27.0, *)
+@MainActor
+final class HarnessReportTests: XCTestCase {
+    override func setUpWithError() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("needs the iOS 27 FoundationModels API") }
+    }
+
+    private func fixture(_ item: Int, _ expected: RawQueryExpectation) -> HarnessFixture {
+        HarnessFixture(item: item, phrase: "synthetic phrase \(item)", expected: expected)
+    }
+
+    private func json(_ report: HarnessReport) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: report.jsonData()) as? [String: Any])
+    }
+
+    func test_reportEncodesRunMetadataScoreAndOutcomes() throws {
+        let passing = HarnessOutcome(
+            fixture: fixture(1, RawQueryExpectation(intent: .budget)),
+            produced: RawQuery(intent: .budget), differences: [], seconds: 1.5, failure: nil,
+            inputTokens: 100, outputTokens: 20, schemaTokens: 300
+        )
+        let missed = HarnessOutcome(
+            fixture: fixture(2, RawQueryExpectation(merchantText: ["Zorblax"])),
+            produced: RawQuery(intent: .total, merchantText: "Zorbla"),
+            differences: [FieldDifference(field: "merchantText", expected: "Zorblax", actual: "Zorbla")],
+            seconds: 2.5, failure: nil
+        )
+        let failed = HarnessOutcome(
+            fixture: fixture(3, RawQueryExpectation(intent: .total)),
+            produced: nil, differences: [], seconds: nil, failure: "no form"
+        )
+        let report = HarnessReport(
+            outcomes: [passing, missed, failed], generatedAt: Date(timeIntervalSince1970: 0),
+            appBuild: "42", osVersion: "Version 27.0"
+        )
+        let root = try json(report)
+        XCTAssertEqual(root["generatedAt"] as? String, "1970-01-01T00:00:00Z")
+        XCTAssertEqual(root["appBuild"] as? String, "42")
+        XCTAssertEqual(root["osVersion"] as? String, "Version 27.0")
+        XCTAssertEqual(root["schemaTokens"] as? Int, 300)
+        let score = try XCTUnwrap(root["score"] as? [String: Any])
+        XCTAssertEqual(score["total"] as? Int, 3)
+        XCTAssertEqual(score["passed"] as? Int, 1)
+        XCTAssertEqual(score["criticalTotal"] as? Int, 1)
+        XCTAssertEqual(score["nameTotal"] as? Int, 1)
+        XCTAssertEqual(score["namePassed"] as? Int, 0)
+        XCTAssertEqual(score["maxSeconds"] as? Double, 2.5)
+        XCTAssertEqual(score["medianSeconds"] as? Double, 2.0)
+        let outcomes = try XCTUnwrap(root["outcomes"] as? [[String: Any]])
+        XCTAssertEqual(outcomes.count, 3)
+        XCTAssertEqual(outcomes[0]["phrase"] as? String, "synthetic phrase 1")
+        XCTAssertEqual(outcomes[0]["critical"] as? Bool, true)
+        XCTAssertEqual(outcomes[0]["inputTokens"] as? Int, 100)
+        XCTAssertEqual(outcomes[0]["outputTokens"] as? Int, 20)
+        XCTAssertEqual(outcomes[1]["nameItem"] as? Bool, true)
+        XCTAssertEqual(outcomes[1]["passed"] as? Bool, false)
+        let diffs = try XCTUnwrap(outcomes[1]["differences"] as? [[String: String]])
+        XCTAssertEqual(diffs.first?["field"], "merchantText")
+        XCTAssertEqual(diffs.first?["actual"], "Zorbla")
+        let produced = try XCTUnwrap(outcomes[1]["produced"] as? [String: Any])
+        XCTAssertEqual(produced["merchantText"] as? String, "Zorbla")
+        XCTAssertEqual(produced["summary"] as? String, SpendingQueryLog.summary(RawQuery(intent: .total, merchantText: "Zorbla")))
+        XCTAssertEqual(outcomes[2]["failure"] as? String, "no form")
+    }
+
+    func test_nothingFromTheAnswerOrResultReachesTheFile() throws {
+        let secretAmount = "$9,876.54"
+        let secretMerchant = "Quuxville Hardware"
+        let answer = SpendingAnswer(
+            spoken: "You spent \(secretAmount) at \(secretMerchant).",
+            card: AnswerCard(
+                title: "December", rows: [.init(label: secretMerchant, amountText: secretAmount)],
+                totalText: secretAmount
+            )
+        )
+        var trace = SpendingAnswerTrace.fixed(answer, failure: "none")
+        trace.failure = nil
+        trace.raw = RawQuery(intent: .total, merchantText: "synthetic merchant")
+        trace.inputTokens = 10
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: nil
+        )
+        let outcome = model.outcome(for: fixture(1, RawQueryExpectation(intent: .total)), trace: trace)
+        XCTAssertEqual(outcome.inputTokens, 10)
+        let text = try XCTUnwrap(String(data: HarnessReport(
+            outcomes: [outcome], generatedAt: SpendingTestSupport.now, appBuild: "1", osVersion: "x"
+        ).jsonData(), encoding: .utf8))
+        XCTAssertFalse(text.contains("9,876"))
+        XCTAssertFalse(text.contains("Quuxville"))
+        XCTAssertTrue(text.contains("synthetic merchant"))
+    }
+
+    func test_failedTraceCarriesItsTokens() {
+        var trace = SpendingAnswerTrace.fixed(
+            SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "modelError"
+        )
+        trace.schemaTokens = 7
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
+            reportDirectory: nil
+        )
+        let outcome = model.outcome(for: fixture(1, RawQueryExpectation()), trace: trace)
+        XCTAssertEqual(outcome.failure, "modelError")
+        XCTAssertEqual(outcome.schemaTokens, 7)
+    }
+
+    func test_runCatalogWritesTheReportToTheInjectedDirectory() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("needs the on-device model to run the catalog")
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: dir
+        )
+        await model.runCatalog(Array(AskHarnessFixtures.all.prefix(1)))
+        let url = dir.appendingPathComponent("ask-harness-results.json")
+        XCTAssertEqual(model.reportURL, url)
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        XCTAssertEqual((root?["outcomes"] as? [Any])?.count, 1)
+    }
+
+    func test_unwritableDirectoryIsReportedNotFatal() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("needs the on-device model to run the catalog")
+        }
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc,
+            reportDirectory: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)")
+        )
+        await model.runCatalog(Array(AskHarnessFixtures.all.prefix(1)))
+        XCTAssertNil(model.reportURL)
+        XCTAssertNotNil(model.reportError)
+    }
+}
+#endif

@@ -1418,7 +1418,10 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
 - **Debug harness.** In debug builds, Settings > Ask Reservoir harness asks a free-text question and shows the
   form, the validated request, the answer, the card, timings and token counts, or runs the phrasing catalog
   (`AskHarnessFixtures`, expectations written before running) and scores spec accuracy, the budget/this
-  month/last month/yesterday group, name matching and latency. It runs on the phone's real data.
+  month/last month/yesterday group, name matching and latency. It runs on the phone's real data. Each
+  catalog run also writes `Documents/ask-harness-results.json` in the app sandbox (`HarnessReport`: scores,
+  timings, token counts and the model's form output for each synthetic phrase, never answers, amounts or
+  anything else from the store); share it from the screen or pull it with `xcrun devicectl device copy from`.
 
 ## Technical details
 

@@ -12,18 +12,26 @@ final class AskHarnessModel {
     private(set) var trace: SpendingAnswerTrace?
     private(set) var outcomes: [HarnessOutcome] = []
     private(set) var progress = 0
+    /// Where the last catalog run was saved, or why it could not be.
+    private(set) var reportURL: URL?
+    private(set) var reportError: String?
 
     var score: HarnessScore { HarnessScoring.score(outcomes) }
 
     @ObservationIgnored private let service: LiveSpendingAnswerService
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let calendar: Calendar
+    @ObservationIgnored private let reportDirectory: URL?
+
+    static let reportFileName = "ask-harness-results.json"
 
     init(
         service: LiveSpendingAnswerService,
         now: @escaping () -> Date = { .now },
-        calendar: Calendar = .autoupdatingCurrent
+        calendar: Calendar = .autoupdatingCurrent,
+        reportDirectory: URL? = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
     ) {
+        self.reportDirectory = reportDirectory
         self.service = service
         self.now = now
         self.calendar = calendar
@@ -43,24 +51,50 @@ final class AskHarnessModel {
         defer { isRunning = false }
         outcomes = []
         progress = 0
+        reportURL = nil
+        reportError = nil
         for fixture in fixtures {
             let trace = await service.run(fixture.phrase)
             outcomes.append(outcome(for: fixture, trace: trace))
             progress += 1
         }
+        saveReport()
     }
 
-    private func outcome(for fixture: HarnessFixture, trace: SpendingAnswerTrace) -> HarnessOutcome {
+    /// Writes the catalog results to `Documents/ask-harness-results.json` (atomic overwrite).
+    private func saveReport() {
+        guard let reportDirectory else {
+            reportError = "no Documents directory"
+            return
+        }
+        let url = reportDirectory.appendingPathComponent(Self.reportFileName)
+        do {
+            let report = HarnessReport(
+                outcomes: outcomes, generatedAt: now(),
+                appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+                osVersion: ProcessInfo.processInfo.operatingSystemVersionString
+            )
+            try report.jsonData().write(to: url, options: .atomic)
+            reportURL = url
+        } catch {
+            reportError = error.localizedDescription
+            SpendingQueryLog.logger.error("harness report write failed: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
+    func outcome(for fixture: HarnessFixture, trace: SpendingAnswerTrace) -> HarnessOutcome {
         guard let raw = trace.raw else {
             return HarnessOutcome(
                 fixture: fixture, produced: nil, differences: [], seconds: trace.timings.total.seconds,
-                failure: trace.failure ?? "no form"
+                failure: trace.failure ?? "no form",
+                inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens
             )
         }
         return HarnessOutcome(
             fixture: fixture, produced: raw,
             differences: HarnessScoring.differences(expected: fixture.expected, produced: raw, now: now(), calendar: calendar),
-            seconds: trace.timings.model.seconds, failure: nil
+            seconds: trace.timings.model.seconds, failure: nil,
+            inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens
         )
     }
 }

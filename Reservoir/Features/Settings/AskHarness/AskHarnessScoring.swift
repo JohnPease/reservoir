@@ -35,6 +35,9 @@ struct HarnessOutcome: Identifiable {
     var differences: [FieldDifference]
     var seconds: Double?
     var failure: String?
+    var inputTokens: Int?
+    var outputTokens: Int?
+    var schemaTokens: Int?
     var id: String { fixture.id }
     var passed: Bool { failure == nil && differences.isEmpty }
 }

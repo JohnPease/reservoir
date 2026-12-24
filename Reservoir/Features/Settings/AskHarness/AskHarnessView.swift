@@ -83,6 +83,15 @@ struct AskHarnessView: View {
             }
             .disabled(model.isRunning)
             .accessibilityIdentifier("askHarness.runCatalog")
+            if let url = model.reportURL {
+                Text("Saved to Documents/\(AskHarnessModel.reportFileName)").font(.footnote)
+                    .accessibilityIdentifier("askHarness.reportCaption")
+                ShareLink(item: url) { Text("Share results") }
+                    .accessibilityIdentifier("askHarness.shareResults")
+            } else if let error = model.reportError {
+                Text("Could not save results: \(error)").font(.footnote)
+                    .accessibilityIdentifier("askHarness.reportCaption")
+            }
             if !model.outcomes.isEmpty {
                 summary(model.score)
                 ForEach(model.outcomes) { outcomeRow($0) }
