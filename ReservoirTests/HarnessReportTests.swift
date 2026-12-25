@@ -136,6 +136,8 @@ final class HarnessReportTests: XCTestCase {
     func test_reportNamesTheSetItCameFrom() throws {
         let held = HarnessReport(outcomes: [], set: .heldOut, generatedAt: Date(timeIntervalSince1970: 0), appBuild: "1", osVersion: "x")
         XCTAssertEqual(try json(held)["set"] as? String, "heldOut")
+        let second = HarnessReport(outcomes: [], set: .heldOut2, generatedAt: Date(timeIntervalSince1970: 0), appBuild: "1", osVersion: "x")
+        XCTAssertEqual(try json(second)["set"] as? String, "heldOut2")
     }
 
     func test_failedTraceCarriesItsTokens() {

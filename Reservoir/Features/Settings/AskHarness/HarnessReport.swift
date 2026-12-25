@@ -7,12 +7,25 @@ import Foundation
 /// `QueryResult`, validation matches or resolved names, clamps or dataset dates. It holds only the
 /// model's form output for the (synthetic) fixture phrase, scoring, timings and token counts. It is
 /// built from `HarnessOutcome`, which carries none of the store-derived data, to keep that true.
-/// The phrase lists the harness can run: the tuned catalog, and a held-out list that nothing is tuned against.
+/// The phrase lists the harness can run: the tuned catalog, and two held-out lists that nothing is tuned against.
 enum HarnessSet: String, Encodable {
-    case catalog, heldOut
+    case catalog, heldOut, heldOut2
 
-    var fixtures: [HarnessFixture] { self == .catalog ? AskHarnessFixtures.all : AskHarnessFixtures.heldOut }
-    var reportFileName: String { self == .catalog ? "ask-harness-results.json" : "ask-harness-heldout.json" }
+    var fixtures: [HarnessFixture] {
+        switch self {
+        case .catalog: AskHarnessFixtures.all
+        case .heldOut: AskHarnessFixtures.heldOut
+        case .heldOut2: AskHarnessFixtures.heldOut2
+        }
+    }
+
+    var reportFileName: String {
+        switch self {
+        case .catalog: "ask-harness-results.json"
+        case .heldOut: "ask-harness-heldout.json"
+        case .heldOut2: "ask-harness-heldout2.json"
+        }
+    }
 }
 
 struct HarnessReport: Encodable {

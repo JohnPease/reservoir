@@ -89,6 +89,11 @@ struct AskHarnessView: View {
             }
             .disabled(model.isRunning)
             .accessibilityIdentifier("askHarness.runHeldOut")
+            Button("Run held-out 2 (\(AskHarnessFixtures.heldOut2.count) phrasings)") {
+                Task { await model.runHeldOut2() }
+            }
+            .disabled(model.isRunning)
+            .accessibilityIdentifier("askHarness.runHeldOut2")
             if let url = model.reportURL {
                 Text("Saved to Documents/\(model.reportURL?.lastPathComponent ?? AskHarnessModel.reportFileName)").font(.footnote)
                     .accessibilityIdentifier("askHarness.reportCaption")

@@ -71,6 +71,11 @@ final class AskHarnessModel {
         await runCatalog(HarnessSet.heldOut.fixtures, set: .heldOut)
     }
 
+    /// Runs the second held-out set, with its own report file.
+    func runHeldOut2() async {
+        await runCatalog(HarnessSet.heldOut2.fixtures, set: .heldOut2)
+    }
+
     /// Writes the catalog results to `Documents/ask-harness-results.json` (atomic overwrite).
     private func saveReport(_ set: HarnessSet) {
         guard let reportDirectory else {

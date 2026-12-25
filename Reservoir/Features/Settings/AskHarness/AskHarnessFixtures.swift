@@ -120,5 +120,40 @@ enum AskHarnessFixtures {
         fixture(0, "What's the weather like tomorrow?", .init(intent: .unsupported)),
         fixture(0, "Send twenty dollars to Alex", .init(intent: .unsupported)),
     ]
+
+    /// A second set of held-out wordings, written before the round 5 rules existed. Never tune the
+    /// instructions or grounding rules against these; they measure generalisation.
+    static let heldOut2: [HarnessFixture] = [
+        fixture(11, "What's the damage so far this month?", .init(intent: .total, period: thisMonth)),
+        fixture(11, "Tell me my spending for this month", .init(intent: .total, period: thisMonth)),
+        fixture(2, "How much did I spend in total last month?", .init(intent: .total, period: lastMonth)),
+        fixture(14, "What have I spent yesterday?", .init(intent: .total, period: P(.yesterday))),
+        fixture(11, "How much have I spent over the past 14 days?", .init(intent: .total, period: P(.lastNDays, nDays: 14))),
+        fixture(11, "How much did I spend this week?", .init(intent: .total, period: P(.thisWeek))),
+        fixture(1, "What did most of my money go to last month?", .init(intent: .breakdown, period: lastMonth, groupBy: [.category])),
+        fixture(6, "Who did I spend the most with last month?", .init(intent: .breakdown, period: lastMonth, groupBy: [.merchant])),
+        fixture(9, "How much went to restaurants last month?", .init(intent: .total, period: lastMonth, categoryText: ["restaurants", "restaurant", "food and drink"])),
+        fixture(9, "What did I spend at Target this month?", .init(intent: .total, period: thisMonth, merchantText: ["target"])),
+        fixture(10, "How much was spent on my Chase card last month?", .init(intent: .total, period: lastMonth, accountText: ["chase"])),
+        fixture(12, "How many times did I go to Starbucks last month?", .init(intent: .total, metric: .count, period: lastMonth, merchantText: ["starbucks"])),
+        fixture(8, "How much did my subscriptions cost this month?", .init(intent: .total, period: thisMonth, fixedVariable: .fixed)),
+        fixture(8, "What did my recurring bills come to last month?", .init(intent: .total, period: lastMonth, fixedVariable: .fixed)),
+        fixture(7, "Show me my three largest purchases this month", .init(intent: .transactions, period: thisMonth, sort: .largestFirst, limit: 3)),
+        fixture(7, "Top 10 transactions last month", .init(intent: .transactions, period: lastMonth, sort: .largestFirst, limit: 10)),
+        fixture(4, "Is this month more expensive than last month so far?", .init(intent: .compare, period: thisMonth)),
+        fixture(5, "Compare October with November", .init(intent: .compare, period: P(.namedMonth, month: 10), comparePeriod: P(.namedMonth, month: 11))),
+        fixture(25, "How's my budget looking?", .init(intent: .budget)),
+        fixture(26, "Will I go over budget this month?", .init(intent: .budget)),
+        fixture(30, "What's left in my budget?", .init(intent: .budget)),
+        fixture(28, "Did I go over budget last month?", .init(intent: .budget)),
+        fixture(36, "When did I last buy gas?", .init(intent: .lastPurchase, categoryText: ["gas"])),
+        fixture(38, "What does Netflix cost me?", .init(intent: .lastPurchase, merchantText: ["netflix"])),
+        fixture(37, "What did I buy on Monday?", .init(intent: .transactions, period: P(.weekdayAgo, weekday: 2))),
+        fixture(42, "Do I have anything still pending?", .init(intent: .transactions, pendingOnly: true)),
+        fixture(47, "What day of the week do I spend the most?", .init(intent: .dayPattern, groupBy: [.weekday])),
+        fixture(0, "Transfer fifty dollars to savings", .init(intent: .unsupported)),
+        fixture(0, "What's my credit score?", .init(intent: .unsupported)),
+        fixture(0, "Set a reminder to pay rent", .init(intent: .unsupported)),
+    ]
 }
 #endif
