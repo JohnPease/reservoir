@@ -126,7 +126,7 @@ enum AskHarnessFixtures {
     static let heldOut2: [HarnessFixture] = [
         fixture(11, "What's the damage so far this month?", .init(intent: .total, period: thisMonth)),
         fixture(11, "Tell me my spending for this month", .init(intent: .total, period: thisMonth)),
-        fixture(2, "How much did I spend in total last month?", .init(intent: .total, period: lastMonth)),
+        fixture(2, "What was my spending for all of last month?", .init(intent: .total, period: lastMonth)),
         fixture(14, "What have I spent yesterday?", .init(intent: .total, period: P(.yesterday))),
         fixture(11, "How much have I spent over the past 14 days?", .init(intent: .total, period: P(.lastNDays, nDays: 14))),
         fixture(11, "How much did I spend this week?", .init(intent: .total, period: P(.thisWeek))),
@@ -142,7 +142,7 @@ enum AskHarnessFixtures {
         fixture(7, "Top 10 transactions last month", .init(intent: .transactions, period: lastMonth, sort: .largestFirst, limit: 10)),
         fixture(4, "Is this month more expensive than last month so far?", .init(intent: .compare, period: thisMonth)),
         fixture(5, "Compare October with November", .init(intent: .compare, period: P(.namedMonth, month: 10), comparePeriod: P(.namedMonth, month: 11))),
-        fixture(25, "How's my budget looking?", .init(intent: .budget)),
+        fixture(25, "Am I doing okay on my budget?", .init(intent: .budget)),
         fixture(26, "Will I go over budget this month?", .init(intent: .budget)),
         fixture(30, "What's left in my budget?", .init(intent: .budget)),
         fixture(28, "Did I go over budget last month?", .init(intent: .budget)),

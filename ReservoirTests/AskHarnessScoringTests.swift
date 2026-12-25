@@ -266,7 +266,7 @@ final class AskHarnessScoringTests: XCTestCase {
         }
     }
 
-    func test_secondHeldOutSetIsDisjointFromTheFirstAndAlmostFromTheCatalog() {
+    func test_secondHeldOutSetIsDisjointFromTheFirstAndTheCatalog() {
         let first = Set(AskHarnessFixtures.heldOut.map { $0.phrase.lowercased() })
         let catalog = Set(AskHarnessFixtures.all.map { $0.phrase.lowercased() })
         let second = AskHarnessFixtures.heldOut2
@@ -274,11 +274,9 @@ final class AskHarnessScoringTests: XCTestCase {
         XCTAssertEqual(Set(second.map(\.phrase)).count, second.count)
         for fixture in second {
             XCTAssertFalse(first.contains(fixture.phrase.lowercased()), fixture.phrase)
+            XCTAssertFalse(catalog.contains(fixture.phrase.lowercased()), fixture.phrase)
             XCTAssertNotEqual(fixture.expected, RawQueryExpectation(), fixture.phrase)
         }
-        // Two phrasings in the supplied set are also catalog phrasings, so they are not held out.
-        let shared = Set(second.map { $0.phrase.lowercased() }).intersection(catalog)
-        XCTAssertEqual(shared, ["how much did i spend in total last month?", "how's my budget looking?"])
         XCTAssertEqual(HarnessSet.heldOut2.fixtures.count, 30)
         XCTAssertEqual(HarnessSet.heldOut2.reportFileName, "ask-harness-heldout2.json")
     }
