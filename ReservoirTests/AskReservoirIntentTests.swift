@@ -42,6 +42,29 @@ final class AskReservoirIntentTests: XCTestCase {
         XCTAssertTrue(shown.contains("You spent $412 in total so far this month."), shown)
     }
 
+    func test_aLongQuestionIsCutToTheLimitBeforeItIsUsed() async throws {
+        let fake = FakeAnswerer(reply: SpendingAnswer(spoken: "ok", card: AnswerCard(title: "t")))
+        var intent = AskReservoirIntent()
+        intent.answerer = SpendingAnswererHolder(fake)
+        intent.question = String(repeating: "a", count: 2_000)
+        _ = try await intent.perform()
+        XCTAssertEqual(fake.asked.first?.count, 500)
+        XCTAssertEqual(AskReservoirIntent.maximumQuestionLength, 500)
+        XCTAssertEqual(AskReservoirIntent.capped("short question"), "short question")
+        XCTAssertEqual(AskReservoirIntent.capped(String(repeating: "b", count: 500)).count, 500)
+        XCTAssertEqual(AskReservoirIntent.capped(String(repeating: "c", count: 501)).count, 500)
+        XCTAssertEqual(AskReservoirIntent.capped(""), "")
+    }
+
+    func test_theResultAlsoCarriesTheSpokenAnswerAsAValue() async throws {
+        let fake = FakeAnswerer(reply: SpendingAnswer(spoken: "You spent $5.", card: AnswerCard(title: "t")))
+        var intent = AskReservoirIntent()
+        intent.answerer = SpendingAnswererHolder(fake)
+        intent.question = "q"
+        let result = try await intent.perform()
+        XCTAssertEqual(result.value, "You spent $5.")
+    }
+
     func test_theIntentRunsInTheBackgroundAndNeedsAnUnlockedPhone() {
         XCTAssertEqual(AskReservoirIntent.supportedModes, .background)
         XCTAssertEqual(AskReservoirIntent.authenticationPolicy, .requiresAuthentication)

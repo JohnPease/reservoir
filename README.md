@@ -1394,10 +1394,19 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
          -> AnswerTemplates -> SpendingAnswer (spoken + card)
 ```
 
-- **On-device only.** Every `LanguageModelSession` uses `SystemLanguageModel.default`. No network, no
-  `PrivateCloudComputeLanguageModel`, no tool intents; `OnDeviceOnlyGuardTests` scans the source tree and fails
-  if any appear. The model only fills the form; it never computes a figure or writes a date. Swift does all
-  the math, and a period is resolved to the most recent occurrence (the model never supplies a year).
+- **On-device only, with one Siri exception.** Reservoir works out every answer on the phone: every
+  `LanguageModelSession` uses `SystemLanguageModel.default`, the app makes no network calls, and
+  `PrivateCloudComputeLanguageModel` is forbidden everywhere. The model only fills the form; it never computes a
+  figure or writes a date. Swift does all the math, and a period is resolved to the most recent occurrence (the
+  model never supplies a year). The one exception, allowed on 2026-12-25: on iOS 27.3 and later Siri's assistant
+  can pass a one-sentence question to Ask Reservoir as a tool (`AskReservoirTool.swift`). When it does, Siri sees
+  the question and the answer, and Apple may process them on its Private Cloud Compute servers. The question is
+  written by Siri's model, so it is cut to 500 characters, and it only goes into the on-device form and Swift
+  checks. Asking from the Shortcuts app or Spotlight works as before. A reported side effect of adding a tool
+  intent is that the App Shortcut phrases ("Ask Reservoir ...") stop being available to Siri itself; they are kept
+  because they still work in Shortcuts and Spotlight. `OnDeviceOnlyGuardTests` fails if the cloud model appears
+  anywhere, or if tool intents appear in any file other than `AskReservoirTool.swift`. The intent also returns the
+  spoken answer as a text value next to the dialog and card.
 - **Same numbers as the app.** Spending is every `SpendTransaction` (no account filter), mapped by
   `CategorySpendCalculator.Entry.init(_:)`; month-by-category answers and comparisons go through
   `CategorySpendCalculator.month(...)`, so they equal Spending by category (same-days comparison for a month
