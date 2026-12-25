@@ -105,6 +105,7 @@ final class QuestionGroundingTests: XCTestCase {
         XCTAssertEqual(refine(model, "Compare July with last month").period, model.period)
         XCTAssertEqual(refine(model, "how may I compare June with July", fromDate: true).period, model.period)
         XCTAssertEqual(refine(RawQuery(intent: .total, period: P(.thisMonth)), "July and June").period, P(.thisMonth))
+        XCTAssertEqual(refine(model, "Compare the first two weeks of July with June").period, model.period)
         XCTAssertEqual(G.monthsMentioned("may I compare June"), [6])
         XCTAssertEqual(G.monthsMentioned("May versus June"), [6], "capitalised first word is not a month")
         XCTAssertEqual(G.monthsMentioned("Compare May with June"), [5, 6])
@@ -174,8 +175,135 @@ final class QuestionGroundingTests: XCTestCase {
             XCTAssertEqual(refine(model, question).intent, .lastPurchase, question)
         }
         XCTAssertEqual(refine(model, "How much did I pay for Hulu?").intent, .total)
-        XCTAssertEqual(refine(RawQuery(intent: .total, period: P(.thisMonth), merchantText: "Hulu"), "How much do I pay for Hulu?").intent, .total)
+        XCTAssertEqual(refine(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 1), merchantText: "Hulu"), "How much do I pay for Hulu?").intent, .total)
         XCTAssertEqual(refine(RawQuery(intent: .total), "How much do I pay for stuff?").intent, .total)
         XCTAssertEqual(refine(RawQuery(intent: .breakdown, merchantText: "Hulu"), "What do I pay for Hulu?").intent, .breakdown)
     }
+
+    // MARK: - Counted lists, bill categories, N days, actions
+
+    func test_aCountedListSetsTheLimitAndTheSort() {
+        let list = RawQuery(intent: .transactions)
+        for (question, count) in [
+            ("What were the five biggest things I bought?", 5), ("Show me my three largest purchases", 3), ("Top 10 transactions", 10),
+            ("my 7 most expensive charges", 7), ("the top twelve buys", 12), ("List the 4 biggest", 4),
+        ] {
+            let result = refine(list, question)
+            XCTAssertEqual(result.limit, count, question)
+            XCTAssertEqual(result.sort, .largestFirst, question)
+        }
+        XCTAssertEqual(refine(RawQuery(intent: .transactions, sort: .newestFirst), "my top 3 charges").sort, .newestFirst)
+        for intent in [RawQuery.Intent.total, .breakdown] {
+            let result = refine(RawQuery(intent: intent, groupBy: [.category]), "What were my five biggest purchases?")
+            XCTAssertEqual(result.intent, .transactions)
+            XCTAssertEqual(result.sort, .largestFirst)
+            XCTAssertEqual(result.groupBy, [])
+            XCTAssertEqual(result.limit, 5)
+        }
+        let categories = refine(RawQuery(intent: .breakdown, groupBy: [.category]), "Top categories last month")
+        XCTAssertEqual(categories.intent, .breakdown)
+        XCTAssertNil(categories.limit)
+        XCTAssertEqual(refine(RawQuery(intent: .breakdown, groupBy: [.category]), "my top 3 categories").intent, .breakdown)
+        XCTAssertEqual(refine(RawQuery(intent: .transactions), "my biggest purchases").limit, nil)
+        XCTAssertEqual(refine(RawQuery(intent: .transactions), "100 biggest purchases").limit, nil)
+        XCTAssertEqual(refine(RawQuery(intent: .budget), "my top 3 purchases").limit, nil)
+        XCTAssertEqual(refine(RawQuery(intent: .total), "How much did the top 3 items cost").intent, .transactions)
+        XCTAssertEqual(G.countedList("five dollars is the biggest"), nil, "the number must sit beside the marker")
+    }
+
+    func test_billsNamedAsACategoryBecomeTheFixedFilter() {
+        for text in ["fixed bills", "bills", "recurring bills", "my subscriptions", "the fixed spending"] {
+            let result = refine(RawQuery(intent: .total, categoryText: text), "How much was \(text)?")
+            XCTAssertNil(result.categoryText, text)
+            XCTAssertEqual(result.fixedVariable, .fixed, text)
+        }
+        let merchant = refine(RawQuery(intent: .total, merchantText: "recurring"), "my recurring")
+        XCTAssertNil(merchant.merchantText)
+        XCTAssertEqual(merchant.fixedVariable, .fixed)
+        for text in ["everyday", "discretionary spending", "variable"] {
+            let result = refine(RawQuery(intent: .total, categoryText: text), "How much \(text)?")
+            XCTAssertNil(result.categoryText, text)
+            XCTAssertEqual(result.fixedVariable, .variable, text)
+        }
+        let breakdown = RawQuery(intent: .breakdown, groupBy: [.category], categoryText: "fixed bills")
+        let asked = refine(breakdown, "How much of my spending last month was fixed bills?")
+        XCTAssertEqual(asked.intent, .total)
+        XCTAssertEqual(asked.groupBy, [])
+        XCTAssertEqual(refine(breakdown, "What did my fixed bills come to?").intent, .total)
+        XCTAssertEqual(refine(breakdown, "Where did my fixed bills go?").intent, .breakdown)
+        XCTAssertEqual(refine(breakdown, "Which of my fixed bills cost the most?").intent, .breakdown)
+        XCTAssertEqual(refine(breakdown, "Break down my fixed bills").intent, .breakdown)
+        XCTAssertEqual(refine(RawQuery(intent: .total, categoryText: "bills and gas"), "bills and gas").categoryText, "bills and gas")
+        XCTAssertEqual(refine(RawQuery(intent: .total, categoryText: "Netflix bill"), "Netflix bill").fixedVariable, nil)
+        let split = refine(RawQuery(intent: .total, categoryText: "bills"), "What were my bills vs everyday spending")
+        XCTAssertEqual(split.groupBy, [.fixedVariable])
+        XCTAssertNil(split.fixedVariable)
+    }
+
+    func test_lastNDaysIsAnExactDayCount() {
+        let model = RawQuery(intent: .total, period: P(.lastWeek, nDays: 7))
+        for (question, days) in [
+            ("How much have I spent in the last 7 days?", 7), ("over the past 14 days", 14), ("the previous ten days", 10),
+            ("spending in the last thirty days", 30), ("last 200 days", 90),
+        ] {
+            XCTAssertEqual(refine(model, question).period, P(.lastNDays, nDays: days), question)
+        }
+        XCTAssertEqual(refine(model, "How much last week", fromDate: false).period, model.period)
+        XCTAssertEqual(refine(model, "the last 7 days", fromDate: true).period, model.period)
+        XCTAssertEqual(refine(model, "last 0 days").period, model.period)
+        XCTAssertEqual(refine(model, "the last few days").period, model.period)
+        XCTAssertEqual(refine(model, "last 7 weeks").period, model.period)
+    }
+
+    func test_actionRequestsAreUnsupported() {
+        for question in ["Send twenty dollars to Alex", "Transfer fifty dollars to savings", "Set a reminder to pay rent",
+                         "please send money to Sam", "Hey, can you venmo Kim", "Could you move $20 to savings", "Pay Alex 20 dollars",
+                         "Cancel my subscription", "Remind me to check my budget", "schedule a payment"] {
+            XCTAssertEqual(refine(RawQuery(intent: .total, merchantText: "Alex"), question).intent, .unsupported, question)
+            XCTAssertTrue(G.asksForAnAction(question), question)
+        }
+        XCTAssertEqual(refine(RawQuery(intent: .budget), "Send twenty dollars to Alex").intent, .unsupported)
+        for question in ["How much did I spend at Target", "How much do I pay for Spotify", "Did I pay rent", "Pay for what?",
+                         "What did I send to Alex?", "Pay my bill", "", "please"] {
+            XCTAssertFalse(G.asksForAnAction(question), question)
+        }
+        XCTAssertEqual(refine(RawQuery(intent: .total, merchantText: "Target"), "How much did I spend at Target").intent, .total)
+    }
+
+    func test_whatDoIPayWidensToTheModelsDefaultPeriod() {
+        let model = RawQuery(intent: .total, period: P(.thisMonth), merchantText: "Spotify")
+        for question in ["How much do I pay for Spotify?", "What does Spotify cost me?", "What's my Spotify subscription?"] {
+            let result = refine(model, question)
+            XCTAssertEqual(result.intent, .lastPurchase, question)
+            XCTAssertNil(result.period, question)
+        }
+        for question in ["What do I pay for Spotify each month", "What do I pay for Spotify this year", "What do I pay for Spotify on Friday",
+                         "What do I pay for Spotify since March", "What do I pay for Spotify in June", "What do I pay for Spotify on 3/4",
+                         "What do I pay for Spotify today", "What does Spotify cost me per week"] {
+            XCTAssertEqual(refine(model, question).intent, .total, question)
+        }
+        XCTAssertFalse(G.namesPeriod("How much do I pay for Spotify"))
+        XCTAssertTrue(G.namesPeriod("a month ago"))
+    }
+
+#if DEBUG
+    func test_rulesLeaveEveryCatalogAndHeldOutFixtureAsExpected() {
+        for fixture in AskHarnessFixtures.all + AskHarnessFixtures.heldOut {
+            let e = fixture.expected
+            let input = RawQuery(
+                intent: e.intent ?? .total, metric: e.metric, period: e.period, comparePeriod: e.comparePeriod,
+                groupBy: e.groupBy ?? [], merchantText: e.merchantText?.first, categoryText: e.categoryText?.first,
+                accountText: e.accountText?.first, fixedVariable: e.fixedVariable, approximateAmount: e.approximateAmount,
+                pendingOnly: e.pendingOnly, manualOnly: e.manualOnly, limit: e.limit, sort: e.sort
+            )
+            let output = refine(input, fixture.phrase)
+            XCTAssertEqual(output.intent, input.intent, fixture.phrase)
+            XCTAssertEqual(output.period, input.period, fixture.phrase)
+            XCTAssertEqual(output.groupBy, input.groupBy, fixture.phrase)
+            XCTAssertEqual(output.limit, input.limit, fixture.phrase)
+            XCTAssertEqual(output.sort, input.sort, fixture.phrase)
+            XCTAssertEqual(output.fixedVariable, input.fixedVariable, fixture.phrase)
+        }
+    }
+#endif
 }

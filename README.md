@@ -1442,7 +1442,8 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   a bank shared by several accounts matches them all and is spoken as "your 2 Chase accounts". `QuestionGrounding.refine` also fixes the shape the question's words decide (count without split
   words is a total, average words set the metric, two named months fill a comparison, half/week/day-of-month
   phrases make a day pattern, card words add an account split, bills versus everyday is a split, a charge with an
-  amount is a transaction list, "what do I pay for X" is a last purchase).
+  amount is a transaction list, counted lists ("five biggest", "top 10") set the limit, "last N days" is an exact
+  day count, bills named as a category become the fixed filter, requests to send, set or transfer are unsupported, "what do I pay for X" is a last purchase).
 
 ## Technical details
 
