@@ -1438,7 +1438,8 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   month-and-day (found with `NSDataDetector`, read from the matched text) replaces the model's period
   (`periodFromDate` in the trace and log). A day pattern with no time grouping gets one from the question's
   words. The validator also swaps merchant and account names, and splits "gas and groceries" into a union of
-  categories. `QuestionGrounding.refine` also fixes the shape the question's words decide (count without split
+  categories. Accounts match by name, official name, bank name or last four digits (`SpendingDataset.accounts`);
+  a bank shared by several accounts matches them all and is spoken as "your 2 Chase accounts". `QuestionGrounding.refine` also fixes the shape the question's words decide (count without split
   words is a total, average words set the metric, two named months fill a comparison, half/week/day-of-month
   phrases make a day pattern, card words add an account split, bills versus everyday is a split, a charge with an
   amount is a transaction list, "what do I pay for X" is a last purchase).

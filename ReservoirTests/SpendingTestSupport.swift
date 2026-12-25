@@ -33,10 +33,10 @@ enum SpendingTestSupport {
     }
 
     static func dataset(
-        _ rows: [Row] = sampleRows, budget: BudgetFacts? = nil, now: Date = now,
+        _ rows: [Row] = sampleRows, accounts: [SpendingDataset.Account] = [], budget: BudgetFacts? = nil, now: Date = now,
         calendar: Calendar = utc, lastSync: Date? = nil
     ) -> SpendingDataset {
-        SpendingDataset(rows: rows, budget: budget, now: now, calendar: calendar, lastSync: lastSync)
+        SpendingDataset(rows: rows, accounts: accounts, budget: budget, now: now, calendar: calendar, lastSync: lastSync)
     }
 
     /// June 2026 through the 15th of December, two accounts, an in-progress December.

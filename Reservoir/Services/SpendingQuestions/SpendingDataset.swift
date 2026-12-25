@@ -62,7 +62,19 @@ struct SpendingDataset: @unchecked Sendable {
         }
     }
 
+    /// A linked account as plain values, for naming it ("Chase", "ending 1234").
+    struct Account: Equatable, Sendable {
+        var id: String
+        var name: String
+        var officialName: String? = nil
+        var institutionName: String? = nil
+        var mask: String? = nil
+    }
+
     let rows: [Row]
+    /// Every linked account. Rows built without this list still name their accounts through
+    /// `knownAccounts`.
+    let accounts: [Account]
     /// `rows` as calculator inputs, in the same order.
     let entries: [CategorySpendCalculator.Entry]
     let budget: BudgetFacts?
@@ -73,14 +85,34 @@ struct SpendingDataset: @unchecked Sendable {
     /// When the last clean Plaid sync finished; nil if there has not been one.
     let lastSync: Date?
 
-    init(rows: [Row], budget: BudgetFacts? = nil, now: Date, calendar: Calendar, lastSync: Date? = nil) {
+    init(
+        rows: [Row], accounts: [Account] = [], budget: BudgetFacts? = nil, now: Date, calendar: Calendar, lastSync: Date? = nil
+    ) {
         self.rows = rows
+        self.accounts = accounts
         self.entries = rows.map(\.entry)
         self.budget = budget
         self.now = now
         self.calendar = calendar
         self.earliestDate = rows.map(\.date).min()
         self.lastSync = lastSync
+    }
+
+    /// `accounts`, plus an account for each id a row names that the list lacks.
+    var knownAccounts: [Account] {
+        var byID: [String: Account] = [:]
+        var order: [String] = []
+        for account in accounts where byID[account.id] == nil {
+            byID[account.id] = account
+            order.append(account.id)
+        }
+        for row in rows {
+            if let id = row.accountID, byID[id] == nil, let name = row.accountName {
+                byID[id] = Account(id: id, name: name)
+                order.append(id)
+            }
+        }
+        return order.compactMap { byID[$0] }
     }
 
     /// Reads the live store; nil when the fetch fails. `accounts`, `items` and `lastSync` default
@@ -96,9 +128,8 @@ struct SpendingDataset: @unchecked Sendable {
         calendar: Calendar
     ) -> SpendingDataset? {
         guard let snapshot = LiveStoreSnapshot.fetch(from: context) else { return nil }
-        let names = Dictionary(
-            accounts.loadAll().map { ($0.accountID, $0.name) }, uniquingKeysWith: { first, _ in first }
-        )
+        let linked = accounts.loadAll()
+        let names = Dictionary(linked.map { ($0.accountID, $0.name) }, uniquingKeysWith: { first, _ in first })
         let rows = snapshot.transactions.map { transaction in
             Row(transaction, accountName: transaction.plaidAccountID.flatMap { names[$0] })
         }
@@ -113,6 +144,10 @@ struct SpendingDataset: @unchecked Sendable {
         ).insights
         return SpendingDataset(
             rows: rows,
+            accounts: linked.map {
+                Account(id: $0.accountID, name: $0.name, officialName: $0.officialName,
+                        institutionName: $0.institutionName, mask: $0.mask)
+            },
             budget: BudgetFacts(budgetExists: snapshot.budget != nil, insights: insights),
             now: now,
             calendar: calendar,

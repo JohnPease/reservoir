@@ -216,12 +216,16 @@ enum AnswerTemplates {
 
     // MARK: - Pieces
 
-    /// " at Whole Foods", " on Food and drink", " on your Chase Freedom": the names that matched.
+    /// " at Whole Foods", " on Food and drink", " on your Chase Freedom", " on your 2 Chase accounts": the names that matched.
     static func filterPhrase(_ filters: ResolvedFilters) -> String {
         var parts: [String] = []
         if !filters.merchants.isEmpty { parts.append("at " + namedList(filters.merchants)) }
         if !filters.categories.isEmpty { parts.append("on " + namedList(filters.categories.map(\.name))) }
-        if !filters.accountNames.isEmpty { parts.append("on your " + namedList(filters.accountNames)) }
+        if let bank = filters.accountInstitution, filters.accountNames.count > 1 {
+            parts.append("on your \(filters.accountNames.count) \(bank) accounts")
+        } else if !filters.accountNames.isEmpty {
+            parts.append("on your " + namedList(filters.accountNames))
+        }
         if let kind = filters.fixedVariable { parts.append("on \(kind.rawValue) spending") }
         if filters.pendingOnly { parts.append("that is pending") }
         if filters.manualOnly { parts.append("that you added by hand") }

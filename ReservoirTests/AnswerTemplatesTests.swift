@@ -69,6 +69,21 @@ final class AnswerTemplatesTests: XCTestCase {
         XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(merchants: ["A", "B"])), " at A and B")
     }
 
+    func test_accountWordingForOneAndSeveralAccounts() {
+        XCTAssertEqual(
+            AnswerTemplates.filterPhrase(ResolvedFilters(accountNames: ["Chase Sapphire ending 1234"])),
+            " on your Chase Sapphire ending 1234"
+        )
+        XCTAssertEqual(
+            AnswerTemplates.filterPhrase(ResolvedFilters(accountNames: ["Chase A ending 1", "Chase B ending 2"], accountInstitution: "Chase")),
+            " on your 2 Chase accounts"
+        )
+        XCTAssertEqual(
+            AnswerTemplates.filterPhrase(ResolvedFilters(accountNames: ["Chase A", "Amex B"])),
+            " on your Chase A and Amex B"
+        )
+    }
+
     // MARK: Breakdowns
 
     func test_breakdownSpeaksThreeItemsAndTheTotal() {

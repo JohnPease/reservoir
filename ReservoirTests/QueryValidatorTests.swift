@@ -378,6 +378,72 @@ final class QueryValidatorTests: XCTestCase {
         )
     }
 
+    // MARK: Accounts by bank, official name and last four digits
+
+    private var bankDataset: SpendingDataset {
+        let rows = [
+            Support.row(12, 2, 10, "Cafe", account: "s1", accountName: "Sapphire Preferred"),
+            Support.row(12, 3, 20, "Cafe", account: "f1", accountName: "Freedom Unlimited"),
+            Support.row(12, 4, 30, "Cafe", account: "g1", accountName: "Gold Card"),
+        ]
+        let accounts = [
+            SpendingDataset.Account(id: "s1", name: "Sapphire Preferred", officialName: "Chase Sapphire Preferred Card", institutionName: "Chase", mask: "1234"),
+            SpendingDataset.Account(id: "f1", name: "Freedom Unlimited", institutionName: "Chase", mask: "5678"),
+            SpendingDataset.Account(id: "g1", name: "Gold Card", institutionName: "American Express", mask: "0001"),
+        ]
+        return Support.dataset(rows, accounts: accounts)
+    }
+
+    private func accountFilters(_ text: String, asMerchant: Bool = false) throws -> ResolvedFilters {
+        let raw = asMerchant ? RawQuery(intent: .total, merchantText: text) : RawQuery(intent: .total, accountText: text)
+        return try request(raw, in: bankDataset).filters
+    }
+
+    func test_aBankNameMatchesEveryAccountAtThatBank() throws {
+        let filters = try accountFilters("my Chase card")
+        XCTAssertEqual(Set(filters.accountIDs), ["s1", "f1"])
+        XCTAssertEqual(filters.accountIDs.count, 2, "each account once")
+        XCTAssertEqual(filters.accountInstitution, "Chase")
+        XCTAssertEqual(filters.accountMatch, .exact)
+        XCTAssertEqual(filters.accountNames, ["Chase Sapphire Preferred ending 1234", "Chase Freedom Unlimited ending 5678"])
+    }
+
+    func test_lastFourDigitsMatchOneAccount() throws {
+        for text in ["1234", "card ending in 1234", "my card ending 1234"] {
+            let filters = try accountFilters(text)
+            XCTAssertEqual(filters.accountIDs, ["s1"], text)
+            XCTAssertNil(filters.accountInstitution)
+        }
+        XCTAssertEqual(try accountFilters("Chase 5678").accountIDs, ["f1"])
+    }
+
+    func test_officialAndFullNamesMatch() throws {
+        XCTAssertEqual(try accountFilters("Chase Sapphire Preferred Card").accountIDs, ["s1"])
+        XCTAssertEqual(try accountFilters("Chase Freedom Unlimited").accountIDs, ["f1"])
+        XCTAssertEqual(try accountFilters("sapphire").accountIDs, ["s1"])
+        XCTAssertEqual(try accountFilters("American Express").accountNames, ["American Express Gold Card ending 0001"])
+    }
+
+    func test_aBankInTheMerchantFieldSwapsToAccounts() throws {
+        let filters = try accountFilters("Chase", asMerchant: true)
+        XCTAssertEqual(Set(filters.accountIDs), ["s1", "f1"])
+    }
+
+    func test_anUnknownAccountStillRejects() {
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, accountText: "Wells Fargo"), in: bankDataset),
+            .rejected(.nameNotFound(.account, text: "Wells Fargo"))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, accountText: "9999"), in: bankDataset),
+            .rejected(.nameNotFound(.account, text: "9999"))
+        )
+    }
+
+    func test_accountsNamedOnlyByRowsStillMatch() throws {
+        XCTAssertEqual(try request(RawQuery(intent: .total, accountText: "Amex")).filters.accountIDs, ["acct2"])
+    }
+
     func test_blankNamesAreIgnored() throws {
         XCTAssertTrue(try request(RawQuery(intent: .total, merchantText: "  ", categoryText: "")).filters.isEmpty)
     }

@@ -88,6 +88,42 @@ final class SpendingDatasetTests: XCTestCase {
         XCTAssertTrue(dataset.entries.allSatisfy { $0.id == nil })
     }
 
+    func test_datasetCarriesAccountMetadata() throws {
+        insert(5, 12, 3, merchant: "Cafe", account: "a1")
+        try context.save()
+        let (accounts, items) = stores()
+        accounts.upsert([
+            LinkedAccount(
+                accountID: "a1", itemID: "item-1", name: "Sapphire", officialName: "Chase Sapphire Card", mask: "1234",
+                type: "credit", institutionName: "Chase"
+            ),
+            LinkedAccount(accountID: "a2", itemID: "item-1", name: "Savings", type: "depository"),
+        ])
+
+        let dataset = try XCTUnwrap(SpendingDataset.build(
+            from: context, accounts: accounts, items: items, lastSync: FixedLastSync(),
+            isAccountBackfillComplete: true, now: Support.now, calendar: Support.utc
+        ))
+
+        let byID = Dictionary(uniqueKeysWithValues: dataset.accounts.map { ($0.id, $0) })
+        XCTAssertEqual(byID["a1"], SpendingDataset.Account(
+            id: "a1", name: "Sapphire", officialName: "Chase Sapphire Card", institutionName: "Chase", mask: "1234"
+        ))
+        XCTAssertEqual(byID["a2"], SpendingDataset.Account(id: "a2", name: "Savings"))
+        XCTAssertEqual(dataset.knownAccounts.count, 2)
+        XCTAssertEqual(dataset.rows.first?.accountName, "Sapphire")
+    }
+
+    func test_knownAccountsAddRowOnlyAccountsOnce() {
+        let dataset = Support.dataset(
+            [Support.row(12, 1, 5, "A", account: "x", accountName: "X Card"), Support.row(12, 2, 5, "B", account: "x", accountName: "X Card"),
+             Support.row(12, 3, 5, "C", account: "y", accountName: "Y Card")],
+            accounts: [SpendingDataset.Account(id: "y", name: "Y Real", institutionName: "Bank")]
+        )
+        XCTAssertEqual(dataset.knownAccounts.map(\.id), ["y", "x"])
+        XCTAssertEqual(dataset.knownAccounts.first?.name, "Y Real")
+    }
+
     func test_unknownAccountAndManualEntryHaveNoName() throws {
         insert(5, 12, 3, merchant: "Imported", account: "gone")
         insert(6, 12, 4, merchant: "Manual", method: .manual, account: nil)

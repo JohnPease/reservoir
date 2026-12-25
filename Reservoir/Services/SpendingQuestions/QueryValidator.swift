@@ -100,12 +100,19 @@ enum QueryValidator {
     ) -> QueryRejection? {
         let merchants = merchantCandidates(dataset)
         let categories = categoryCandidates(dataset)
-        let accounts = accountCandidates(dataset)
+        let known = dataset.knownAccounts
+        let accounts = accountCandidates(known)
         let merchantText = nonEmpty(raw.merchantText)
         let categoryText = nonEmpty(raw.categoryText)
         let accountText = nonEmpty(raw.accountText)
         func matchMerchants(_ text: String) -> NameMatcher.Matches<String>? { NameMatcher.match(text, in: merchants) }
-        func matchAccounts(_ text: String) -> NameMatcher.Matches<String>? { NameMatcher.match(accountQuery(text), in: accounts) }
+        /// Matches by any name of the account; each account once, whichever names matched.
+        func matchAccounts(_ text: String) -> NameMatcher.Matches<String>? {
+            guard let found = NameMatcher.match(accountQuery(text), in: accounts) else { return nil }
+            var seen = Set<String>()
+            let once = found.matches.filter { seen.insert($0.value).inserted }
+            return NameMatcher.Matches(matches: once, kind: found.kind)
+        }
 
         var merchantFound = merchantText.flatMap(matchMerchants)
         var categoryFound = categoryText.flatMap { matchCategories($0, in: categories) }
@@ -145,7 +152,10 @@ enum QueryValidator {
         }
         if let found = accountFound {
             filters.accountIDs = found.matches.map(\.value)
-            filters.accountNames = found.matches.map(\.name)
+            let matched = found.matches.compactMap { match in known.first { $0.id == match.value } }
+            filters.accountNames = matched.map(accountLabel)
+            let banks = Set(matched.map { $0.institutionName ?? "" })
+            if matched.count > 1, banks.count == 1, let bank = banks.first, !bank.isEmpty { filters.accountInstitution = bank }
             filters.accountMatch = found.kind
         }
         return nil
@@ -198,17 +208,35 @@ enum QueryValidator {
         return found.map { ($0.name, $0) }.sorted { $0.0 == $1.0 ? ($0.1.detailed ?? "") < ($1.1.detailed ?? "") : $0.0 < $1.0 }
     }
 
-    private static func accountCandidates(_ dataset: SpendingDataset) -> [(name: String, value: String)] {
-        var names: [String: String] = [:]
-        for row in dataset.rows {
-            if let id = row.accountID, let name = row.accountName { names[id] = name }
+    /// Every way an account can be named, each pointing at its id: its name, official name, bank,
+    /// "bank name", "bank" with the last four digits, and the digits alone.
+    private static func accountCandidates(_ accounts: [SpendingDataset.Account]) -> [(name: String, value: String)] {
+        var found: [(name: String, value: String)] = []
+        for account in accounts {
+            var names = [account.name, account.officialName, account.institutionName].compactMap { $0 }
+            if let bank = account.institutionName {
+                if !account.name.lowercased().hasPrefix(bank.lowercased()) { names.append("\(bank) \(account.name)") }
+                if let mask = account.mask { names.append("\(bank) \(mask)") }
+            }
+            if let mask = account.mask { names.append(mask) }
+            found.append(contentsOf: names.filter { !$0.isEmpty }.map { ($0, account.id) })
         }
-        return names.map { ($0.value, $0.key) }.sorted { $0.0 < $1.0 }
+        return found
+    }
+
+    /// What to call an account aloud: bank, name and last digits ("Chase Sapphire ending 1234").
+    static func accountLabel(_ account: SpendingDataset.Account) -> String {
+        var label = account.name
+        if let bank = account.institutionName, !bank.isEmpty, !account.name.lowercased().hasPrefix(bank.lowercased()) {
+            label = "\(bank) \(account.name)"
+        }
+        if let mask = account.mask, !mask.isEmpty { label += " ending \(mask)" }
+        return label
     }
 
     /// "my Chase card" -> "chase": words that describe the kind of thing, not which one.
     private static func accountQuery(_ text: String) -> String {
-        let filler: Set<String> = ["my", "the", "card", "account", "cards", "accounts"]
+        let filler: Set<String> = ["my", "the", "card", "account", "cards", "accounts", "ending", "in"]
         let words = NameMatcher.normalized(text).split(separator: " ").map(String.init)
         let kept = words.filter { !filler.contains($0) }
         return kept.isEmpty ? text : kept.joined(separator: " ")

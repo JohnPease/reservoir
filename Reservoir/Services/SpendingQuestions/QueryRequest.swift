@@ -46,7 +46,10 @@ struct ResolvedFilters: Equatable, Sendable {
     var categories: [CategoryMatch] = []
     var categoryMatch: NameMatcher.Kind?
     var accountIDs: [String] = []
+    /// One label per matched account, such as "Chase Sapphire ending 1234".
     var accountNames: [String] = []
+    /// The bank when several matched accounts share it, so they can be spoken as one group.
+    var accountInstitution: String?
     var accountMatch: NameMatcher.Kind?
     var fixedVariable: RawQuery.FixedVariable?
     var approximateAmount: Decimal?
