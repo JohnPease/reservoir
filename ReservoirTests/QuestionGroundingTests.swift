@@ -240,6 +240,27 @@ final class QuestionGroundingTests: XCTestCase {
         XCTAssertNil(split.fixedVariable)
     }
 
+    func test_billsOrEverydayWordsInATotalSetTheFilter() {
+        let total = RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 1))
+        for question in ["What did my recurring bills come to last month?", "How much were my subscriptions this month?", "fixed costs last month"] {
+            XCTAssertEqual(refine(total, question).fixedVariable, .fixed, question)
+        }
+        for question in ["How much everyday spending last month?", "my discretionary total", "variable spend this month"] {
+            XCTAssertEqual(refine(total, question).fixedVariable, .variable, question)
+        }
+        XCTAssertEqual(refine(RawQuery(intent: .compare), "Are my bills higher than last month?").fixedVariable, .fixed)
+        XCTAssertNil(refine(total, "How much last month?").fixedVariable)
+        XCTAssertNil(refine(RawQuery(intent: .total, merchantText: "Netflix"), "How much is my Netflix subscription").fixedVariable)
+        XCTAssertNil(refine(RawQuery(intent: .total, categoryText: "gas"), "How much for gas bills").fixedVariable)
+        XCTAssertNil(refine(RawQuery(intent: .total, accountText: "Chase"), "bills on my Chase card").fixedVariable)
+        let split = refine(total, "What were my bills vs everyday spending")
+        XCTAssertEqual(split.groupBy, [.fixedVariable])
+        XCTAssertNil(split.fixedVariable)
+        XCTAssertNil(refine(RawQuery(intent: .lastPurchase), "When did I last pay my bills").fixedVariable)
+        XCTAssertNil(refine(RawQuery(intent: .breakdown), "Where did my bills go").fixedVariable)
+        XCTAssertEqual(refine(RawQuery(intent: .total, fixedVariable: .variable), "my bills").fixedVariable, .variable)
+    }
+
     func test_lastNDaysIsAnExactDayCount() {
         let model = RawQuery(intent: .total, period: P(.lastWeek, nDays: 7))
         for (question, days) in [

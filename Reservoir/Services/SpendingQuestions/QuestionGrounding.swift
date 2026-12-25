@@ -224,6 +224,15 @@ extension QuestionGrounding {
             }
         }
 
+        // Bills or everyday spending in a plain total is the matching filter, unless a name says what it is
+        // ("my Netflix subscription" is a merchant).
+        if raw.intent == .total || raw.intent == .compare, raw.fixedVariable == nil,
+           raw.merchantText == nil, raw.categoryText == nil, raw.accountText == nil {
+            let fixed = hasWord(question, fixedWords)
+            let variable = hasWord(question, variableWords) || hasPhrase(question, ["day to day"])
+            if fixed != variable { raw.fixedVariable = fixed ? .fixed : .variable }
+        }
+
         // Which card or account.
         if hasPhrase(question, ["which card", "which account", "what card", "by card", "by account", "per card", "per account"]),
            [.total, .breakdown, .compare].contains(raw.intent) {
