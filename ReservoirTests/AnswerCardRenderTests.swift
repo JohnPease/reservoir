@@ -34,7 +34,6 @@ final class AnswerCardRenderTests: XCTestCase {
         for sample in AnswerCardSamples.all {
             for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
                 let height = CardHost.height(sample, size: size)
-                print("HEIGHT \(sample.name) \(size): \(Int(height.rounded(.up)))")
                 XCTAssertLessThanOrEqual(height, AnswerCardView.heightGuide, "\(sample.name) at \(size)")
             }
         }
