@@ -10,7 +10,7 @@ enum AnswerCardSamples {
     static let biggest = AnswerContext.Offer(followUp: .biggest, label: "Biggest", accessibilityLabel: "Biggest purchases")
 
     /// "" without a scope, "-scoped" with a short one, "-longscope" with one that has to truncate.
-    private static func tag(_ scope: String?) -> String {
+    static func tag(_ scope: String?) -> String {
         guard let scope else { return "" }
         return scope.count > 40 ? "-longscope" : "-scoped"
     }
@@ -103,6 +103,27 @@ enum AnswerCardSamples {
         ))), actions: actions([byCategory]))
     }
 
+    /// `amounts` oldest first; the last bar is the month in progress. `soFarFrom` marks earlier bars as partial too.
+    static func trend(
+        _ amounts: [Decimal], scope: String? = nil, headline: String = "Up $160", sub: String = "July to November, $1,240 in total",
+        partialFirst: Bool = false, tag: String
+    ) -> Sample {
+        let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        let largest = amounts.max() ?? 1
+        let bars = amounts.enumerated().map { index, amount -> AnswerVisual.Trend.Bar in
+            let month = names[(12 - amounts.count % 12 + index) % 12]
+            let isLast = index == amounts.count - 1
+            return .init(
+                label: String(month.prefix(3)), name: isLast ? month + " so far" : month,
+                amountText: AnswerTemplates.whole(amount), fraction: AnswerVisual.fraction(amount, of: largest),
+                isSoFar: isLast || (partialFirst && index == 0), isHighest: amount == largest
+            )
+        }
+        return Sample(name: "trend-" + tag + AnswerCardSamples.tag(scope), card: AnswerCard(title: "x", visual: .trend(.init(
+            title: "Last \(amounts.count) months", scope: scope, headline: headline, sub: sub, bars: bars
+        ))), actions: actions(scope == nil ? [byCategory, biggest] : [biggest]))
+    }
+
     static var nothingFound: Sample {
         Sample(name: "nothing-found", card: AnswerCard(title: "December so far"), actions: actions([]))
     }
@@ -121,6 +142,10 @@ enum AnswerCardSamples {
                 comparisonLargeAmounts,
                 budget(over: false), budget(over: true),
                 purchases(), purchases(scope: "2 Chase accounts, Over $50"), purchases(scope: longScope, longNames: true),
+                trend([150, 80, 0, 410, 310, 220], scope: "Amazon", tag: "6"),
+                trend([1820, 1904, 2010, 1788, 2105, 2230, 2011, 1950, 2380, 2290, 2905, 2184], sub: "January to November, $26,000 in total", tag: "12"),
+                trend((0..<24).map { Decimal(1500 + (($0 * 7919) % 900)) }, headline: "Down $90", sub: "January 2025 to November, $44,000 in total", tag: "24"),
+                trend([90, 220], headline: "$310", sub: "in total", partialFirst: true, tag: "2"),
                 nothingFound, plainRows]
     }
 }
