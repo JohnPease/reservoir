@@ -1406,6 +1406,17 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   The main intent keeps the answer in `AnswerSnippetStore` (memory only, newest 10) and returns
   `AnswerSnippetIntent`; the buttons run `ShowFollowUpIntent` and `OpenReservoirScreenIntent`, whose parameters
   are only an opaque answer id (and a follow-up kind), never a name, amount or question.
+- **Month by month.** "How has my Amazon spending changed over 6 months?" and "the last 3 months" are read in
+  Swift, not by the model: `QuestionGrounding.lastNMonths` finds the count in the question's words ("over 6
+  months", "the past few months"; not "6 months ago") and sets a `.lastNMonths` period (the current month and the
+  ones before it, at most 24, which the model's form never lists). A question about how spending changed (or
+  grouped by month, or "which month") becomes a month-by-month breakdown; a real two-range comparison and a
+  category split are left alone. `SpendingQueryExecutor` returns `MonthlyTrend`, each month from
+  `CategorySpendCalculator.month` (months before the data starts are left out, and the month it starts in counts as
+  part of a month), `AnswerTemplates` says the first and last whole months, the month in progress, the highest
+  month and the total, and `TrendCardBody` draws one bar per month with the lighter bars captioned. Follow-ups
+  are "By category" and "Biggest" over the whole range; "Open" goes to the latest month with a charge for a named
+  merchant or category.
 - **Opening a screen.** `AppRoute` is the set of screens an answer can open on Today's stack, carried as
   `reservoir://today`, `budget`, `categories?month=2026-12` and `charges?month=2026-12` with `&merchant=`,
   `&category=`/`&detailed=` or `&uncategorized=1`. Any app can open these URLs, so parsing rejects malformed
@@ -1739,6 +1750,8 @@ push, server or `BGProcessingTask`.
   2. "Hey Siri, ask Reservoir", then a question: it is heard, answered aloud and shows the card.
   3. Airplane mode: the same works.
   4. Compare 10 spoken numbers with Spending by category and Today.
+  5. "How has my Amazon spending changed over 6 months?": ask it by voice, then compare the bars with the merchant's
+     charges (Open, then the months) for two of the months.
 - Month droplet (reservoir-kjk): unit tests cover `MonthDropletCalculator` and the identities with
   `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
   pages and check each page's stat row. Swipe slowly between the pages in portrait and landscape (no jump or clipping),

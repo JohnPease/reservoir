@@ -20,7 +20,7 @@ struct AnswerCard: Equatable, Sendable {
 
     /// The resolved period, or "Ask Reservoir" for fixed lines.
     var title: String
-    /// At most `AnswerCard.maximumRows`.
+    /// At most `AnswerCard.maximumRows` (a month-by-month answer asks for more: one row per month).
     var rows: [Row]
     var totalText: String?
     /// Matches beyond `rows`, shown as "+N more".
@@ -30,9 +30,9 @@ struct AnswerCard: Equatable, Sendable {
 
     static let maximumRows = 10
 
-    init(title: String, rows: [Row] = [], totalText: String? = nil, moreCount: Int = 0, visual: AnswerVisual? = nil) {
+    init(title: String, rows: [Row] = [], totalText: String? = nil, moreCount: Int = 0, visual: AnswerVisual? = nil, rowLimit: Int = maximumRows) {
         self.title = title
-        self.rows = Array(rows.prefix(Self.maximumRows))
+        self.rows = Array(rows.prefix(rowLimit))
         self.totalText = totalText
         self.moreCount = moreCount
         self.visual = visual

@@ -41,6 +41,9 @@ enum SpendingQueryExecutor {
     }
 
     private static func breakdown(_ request: QueryRequest, _ dataset: SpendingDataset) -> QueryResult {
+        if request.groupBy == [.month], request.metric == .sum, request.period.kind == .lastNMonths {
+            return monthlyTrend(request, dataset)
+        }
         guard request.groupBy.count == 1, let dimension = request.groupBy.first,
               supportedBreakdowns.contains(dimension)
         else { return .notYetSupported(.breakdown) }
@@ -66,6 +69,31 @@ enum SpendingQueryExecutor {
             ),
             total: groups.reduce(0) { $0 + $1.amount }
         ))
+    }
+
+    /// Spending in each calendar month of the period, from `CategorySpendCalculator.month` over the
+    /// filtered rows. Months that ended before the data starts are left out; the month it starts in
+    /// stays, marked incomplete unless the data reaches its first day.
+    private static func monthlyTrend(_ request: QueryRequest, _ dataset: SpendingDataset) -> QueryResult {
+        let calendar = dataset.calendar
+        let entries = rows(matching: request.filters, dataset).map(\.entry)
+        var months: [MonthlyTrend.Month] = []
+        var cursor = request.period.start
+        while cursor < request.period.end, let interval = calendar.dateInterval(of: .month, for: cursor) {
+            defer { cursor = calendar.date(byAdding: .month, value: 1, to: interval.start) ?? request.period.end }
+            guard let earliest = dataset.earliestDate, interval.end > earliest else { continue }
+            let month = CategorySpendCalculator.month(containing: interval.start, entries: entries, now: dataset.now, calendar: calendar)
+            months.append(MonthlyTrend.Month(
+                start: interval.start,
+                amount: month.total,
+                count: month.rows.reduce(0) { $0 + $1.count },
+                isComplete: interval.end <= dataset.now && earliest <= interval.start,
+                isInProgress: interval.start <= dataset.now && dataset.now < interval.end
+            ))
+        }
+        let count = months.reduce(0) { $0 + $1.count }
+        guard count > 0 else { return .empty }
+        return .monthlyTrend(MonthlyTrend(months: months, total: months.reduce(0) { $0 + $1.amount }, count: count))
     }
 
     /// Month against the month before by category, via the same calculator as the category screen.

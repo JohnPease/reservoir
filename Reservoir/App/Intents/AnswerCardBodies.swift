@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The title, and the one-line scope under it ("Whole Foods, Pending") when the answer is narrowed.
 @available(iOS 27.0, *)
-private struct CardHeading: View {
+struct CardHeading: View {
     let title: String
     let scope: String?
 

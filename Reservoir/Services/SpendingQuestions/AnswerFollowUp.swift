@@ -39,7 +39,7 @@ enum AnswerFollowUps {
 
     /// Per answer: totals offer by category and the month before; a category breakdown offers the
     /// month before and the biggest purchases; any other breakdown, by category and the month
-    /// before; a comparison, a purchase list and an active budget offer by category. A follow-up
+    /// before; a month-by-month trend, by category and the biggest purchases over the whole range; a comparison, a purchase list and an active budget offer by category. A follow-up
     /// is dropped when it names what the answer already narrowed to, or when running it now finds
     /// nothing, so a button never leads nowhere.
     static func offers(for result: QueryResult, request: QueryRequest, dataset: SpendingDataset) -> [AnswerContext.Offer] {
@@ -48,6 +48,7 @@ enum AnswerFollowUps {
         case .total: wanted = [.byCategory, .versusMonthBefore]
         case .breakdown(let breakdown):
             wanted = breakdown.dimension == .category ? [.versusMonthBefore, .biggest] : [.byCategory, .versusMonthBefore]
+        case .monthlyTrend: wanted = [.byCategory, .biggest]
         case .comparison, .transactions: wanted = [.byCategory]
         case .budget(let facts): wanted = facts.isActive ? [.byCategory] : []
         case .empty, .notYetSupported: wanted = []
@@ -114,7 +115,7 @@ enum AnswerFollowUps {
             next.groupBy = [.category]
             return next
         case .versusMonthBefore:
-            guard request.intent != .budget,
+            guard request.intent != .budget, request.period.kind != .lastNMonths,
                   SpendingQueryExecutor.priorMonth(of: request.period, filters: request.filters, in: dataset) != nil,
                   let prior = PeriodResolver.previousEquivalent(of: request.period, now: dataset.now, calendar: dataset.calendar)
             else { return nil }
@@ -144,6 +145,9 @@ enum AnswerFollowUps {
         let month = AppRoute.MonthKey(containing: max(lastDay, request.period.start), calendar: calendar)
         let scope = chargesScope(request.filters)
         switch result {
+        case .monthlyTrend(let trend):
+            guard let scope, let latest = trend.months.last(where: { $0.count > 0 }) else { return .categories(month: month) }
+            return .charges(month: .init(containing: latest.start, calendar: calendar), scope: scope)
         case .total:
             return scope.map { .charges(month: month, scope: $0) } ?? .categories(month: month)
         case .breakdown, .comparison:

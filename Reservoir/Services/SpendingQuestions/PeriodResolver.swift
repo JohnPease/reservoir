@@ -78,6 +78,14 @@ enum PeriodResolver {
             if days != requested { clamps.append(.numberLimited) }
             guard let start = dayStart(today, plus: -(days - 1), calendar) else { return .failure(.impossibleDate) }
             return .success(make(raw.kind, start, tomorrow, now: now, clamps: clamps))
+        case .lastNMonths:
+            guard let requested = raw.nMonths, requested >= 2 else { return .failure(.impossibleDate) }
+            let months = min(requested, windowMonths)
+            if months != requested { clamps.append(.limitedTo24Months) }
+            guard let current = calendar.dateInterval(of: .month, for: now),
+                  let start = calendar.date(byAdding: .month, value: -(months - 1), to: current.start)
+            else { return .failure(.impossibleDate) }
+            return .success(make(raw.kind, start, current.end, now: now, clamps: clamps))
         }
     }
 
@@ -104,6 +112,8 @@ enum PeriodResolver {
             let days = calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 0
             guard days > 0, let start = dayStart(period.start, plus: -days, calendar) else { return nil }
             return ResolvedPeriod(kind: .lastNDays, start: start, end: period.start, isInProgress: false)
+        case .lastNMonths:
+            return nil
         }
     }
 

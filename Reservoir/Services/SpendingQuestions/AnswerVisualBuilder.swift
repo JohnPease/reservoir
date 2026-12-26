@@ -18,6 +18,8 @@ enum AnswerVisualBuilder {
                 groups: breakdown.groups.map { .init(name: $0.name, amount: $0.amount) },
                 everythingElse: breakdown.everythingElse?.amount, total: breakdown.total
             ))
+        case .monthlyTrend(let trend):
+            return .trend(trendCard(trend, request, dataset, phrase, scope))
         case .comparison(let comparison):
             return .comparison(comparisonCard(comparison, request, dataset, phrase, scope))
         case .transactions(let transactions):
@@ -108,6 +110,39 @@ enum AnswerVisualBuilder {
             fill: AnswerVisual.fraction(total.amount, of: scale), tick: tick, trackWidth: trackWidth,
             leftText: left, rightText: "\(abbreviation) \(AnswerTemplates.whole(prior.total))"
         )
+    }
+
+    // MARK: - Trend
+
+    private static func trendCard(
+        _ trend: MonthlyTrend, _ request: QueryRequest, _ dataset: SpendingDataset, _ phrase: PeriodPhrase, _ scope: String?
+    ) -> AnswerVisual.Trend {
+        let calendar = dataset.calendar
+        let headline: String
+        let sub: String
+        if let first = trend.firstComplete, let last = trend.lastComplete {
+            let difference = last.amount - first.amount
+            let rounded = BudgetSummaryCalculator.wholeDollars(abs(difference))
+            headline = rounded == 0 ? "No change" : "\(difference > 0 ? "Up" : "Down") \(AnswerTemplates.whole(rounded))"
+            sub = "\(phrase.monthName(first.start)) to \(phrase.monthName(last.start)), \(AnswerTemplates.whole(trend.total)) in total"
+        } else {
+            headline = AnswerTemplates.whole(trend.total)
+            sub = "in total"
+        }
+        let highest = trend.highest
+        let largest = trend.months.map(\.amount).max() ?? 0
+        let bars = trend.months.map { month in
+            AnswerVisual.Trend.Bar(
+                label: BudgetSummaryCalculator.formatted(month.start, "MMM", calendar: calendar),
+                name: month.isInProgress ? phrase.monthName(month.start) + " so far"
+                    : (month.isComplete ? phrase.monthName(month.start) : phrase.monthName(month.start) + ", part of the month"),
+                amountText: AnswerTemplates.whole(month.amount),
+                fraction: AnswerVisual.fraction(month.amount, of: largest),
+                isSoFar: !month.isComplete,
+                isHighest: month.start == highest?.start
+            )
+        }
+        return .init(title: phrase.cardTitle(request.period), scope: scope, headline: headline, sub: sub, bars: bars)
     }
 
     // MARK: - Comparison
@@ -238,7 +273,7 @@ enum AnswerVisualBuilder {
     private static func purchasesPeriod(_ period: ResolvedPeriod, _ phrase: PeriodPhrase) -> String {
         let title = phrase.cardTitle(period)
         switch period.kind {
-        case .today, .yesterday, .weekdayAgo, .thisWeek, .lastWeek, .lastNDays:
+        case .today, .yesterday, .weekdayAgo, .thisWeek, .lastWeek, .lastNDays, .lastNMonths:
             return title.prefix(1).lowercased() + title.dropFirst()
         case .thisMonth, .sinceMonthStart, .monthsAgo, .namedMonth, .namedDay:
             return title

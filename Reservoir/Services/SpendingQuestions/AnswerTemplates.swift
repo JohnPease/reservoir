@@ -83,6 +83,8 @@ enum AnswerTemplates {
             body = totalAnswer(total, request, phrase)
         case .breakdown(let breakdown):
             body = breakdownAnswer(breakdown, request, phrase)
+        case .monthlyTrend(let trend):
+            body = monthlyTrendAnswer(trend, request, phrase)
         case .comparison(let comparison):
             body = comparisonAnswer(comparison, request, phrase)
         case .transactions(let transactions):
@@ -139,6 +141,57 @@ enum AnswerTemplates {
         if let rest = breakdown.everythingElse { rows.append(.init(label: rest.name, amountText: whole(rest.amount))) }
         return SpendingAnswer(spoken: spoken, card: AnswerCard(
             title: phrase.title(request.period), rows: rows, totalText: "\(whole(breakdown.total)) in total"
+        ))
+    }
+
+    /// Spending month by month: the first and last complete months, the month in progress, the highest
+    /// month and the total. With fewer than two complete months, the months there are, plainly.
+    private static func monthlyTrendAnswer(_ trend: MonthlyTrend, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
+        let filter = filterPhrase(request.filters)
+        func name(_ month: MonthlyTrend.Month) -> String { phrase.monthName(month.start) }
+        let inProgress = trend.months.last(where: \.isInProgress)
+        let spoken: String
+        if let first = trend.firstComplete, let last = trend.lastComplete {
+            let from = BudgetSummaryCalculator.wholeDollars(first.amount)
+            let to = BudgetSummaryCalculator.wholeDollars(last.amount)
+            var text: String
+            if from == to {
+                text = "Your spending\(filter) was \(whole(first.amount)) in both \(name(first)) and \(name(last))"
+            } else {
+                text = "Your spending\(filter) went \(to > from ? "up" : "down") from \(whole(first.amount)) in \(name(first)) "
+                    + "to \(whole(last.amount)) in \(name(last))"
+            }
+            if let inProgress {
+                text += ", and is \(whole(inProgress.amount)) so far in \(name(inProgress))."
+            } else {
+                text += "."
+            }
+            if trend.months.count >= 3, let highest = trend.highest {
+                if highest.start == inProgress?.start {
+                    text += " \(name(highest)) is already the highest month."
+                } else if highest.start == first.start || highest.start == last.start {
+                    text += " \(name(highest)) was the highest month."
+                } else {
+                    text += " The highest month was \(name(highest)) at \(whole(highest.amount))."
+                }
+            }
+            spoken = text + " That's \(whole(trend.total)) in total \(phrase.inline(request.period))."
+        } else {
+            let items = trend.months.enumerated().map { index, month in
+                "\(whole(month.amount))\(index == 0 ? filter : "") \(month.isInProgress ? "so far in" : "in") \(name(month))"
+            }
+            spoken = trend.months.count == 1
+                ? "You spent \(items[0])."
+                : "You spent \(list(items)), \(whole(trend.total)) in total."
+        }
+        let rows = trend.months.map { month in
+            AnswerCard.Row(
+                label: month.isInProgress ? "\(name(month)) so far" : name(month), amountText: whole(month.amount)
+            )
+        }
+        return SpendingAnswer(spoken: spoken, card: AnswerCard(
+            title: phrase.title(request.period), rows: rows, totalText: "\(whole(trend.total)) in total",
+            rowLimit: PeriodResolver.windowMonths
         ))
     }
 

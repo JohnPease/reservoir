@@ -54,7 +54,7 @@ enum SpendingQueryLog {
     private static func summary(_ period: RawQuery.Period) -> String {
         let numbers: [(String, Int?)] = [
             ("monthsAgo", period.monthsAgo), ("month", period.month), ("day", period.day),
-            ("weekday", period.weekday), ("nDays", period.nDays),
+            ("weekday", period.weekday), ("nDays", period.nDays), ("nMonths", period.nMonths),
         ]
         let set = numbers.compactMap { name, value in value.map { "\(name)=\($0)" } }
         return set.isEmpty ? period.kind.rawValue : "\(period.kind.rawValue)(\(set.joined(separator: ",")))"

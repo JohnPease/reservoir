@@ -61,7 +61,7 @@ final class AskReservoirModelTests: XCTestCase {
         for word in RawQuery.Intent.rawValues {
             XCTAssertTrue(Service.instructions.contains(word), "missing intent \(word)")
         }
-        for word in RawQuery.PeriodKind.rawValues {
+        for word in RawQuery.PeriodKind.modelValues {
             XCTAssertTrue(Service.instructions.contains(word), "missing period kind \(word)")
         }
     }
@@ -204,7 +204,10 @@ final class AskReservoirModelTests: XCTestCase {
 
     func test_theFormListsEveryAllowedIntentAndPeriod() {
         XCTAssertEqual(RawQuery.Intent.rawValues.count, 8)
-        XCTAssertEqual(RawQuery.PeriodKind.rawValues.count, 11)
+        XCTAssertEqual(RawQuery.PeriodKind.rawValues.count, 12)
+        XCTAssertEqual(RawQuery.PeriodKind.modelValues.count, 11)
+        XCTAssertFalse(RawQuery.PeriodKind.modelValues.contains("lastNMonths"))
+        XCTAssertEqual(Set(RawQuery.PeriodKind.modelValues), Set(RawQuery.PeriodKind.rawValues).subtracting(["lastNMonths"]))
         XCTAssertEqual(RawQuery.Dimension.rawValues.count, 11)
         XCTAssertTrue(RawQuery.Sort.rawValues.contains("largestFirst"))
     }

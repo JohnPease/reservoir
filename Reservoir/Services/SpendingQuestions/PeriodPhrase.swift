@@ -27,6 +27,9 @@ struct PeriodPhrase {
             return "last week"
         case .lastNDays:
             return "in the last \(dayCount(period)) days"
+        case .lastNMonths:
+            let day = BudgetSummaryCalculator.formatted(period.start, "MMMM d", calendar: calendar)
+            return "since " + (isThisYear(period.start) ? day : day + ", " + BudgetSummaryCalculator.formatted(period.start, "yyyy", calendar: calendar))
         }
     }
 
@@ -57,6 +60,8 @@ struct PeriodPhrase {
             return "Last week"
         case .lastNDays:
             return "Last \(dayCount(period)) days"
+        case .lastNMonths:
+            return "Last \(monthCount(period)) months"
         }
     }
 
@@ -85,6 +90,8 @@ struct PeriodPhrase {
             name = dayName(period.start)
         case .lastNDays:
             name = "the previous \(dayCount(period)) days"
+        case .lastNMonths:
+            name = "the previous \(monthCount(period)) months"
         }
         return period.isSameDaysSlice ? "the same days of " + name : name
     }
@@ -107,6 +114,11 @@ struct PeriodPhrase {
     func dayName(_ date: Date) -> String {
         let name = BudgetSummaryCalculator.formatted(date, "EEEE, MMMM d", calendar: calendar)
         return isThisYear(date) ? name : name + ", " + BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar)
+    }
+
+    /// How many months a `lastNMonths` period spans, from its own dates.
+    func monthCount(_ period: ResolvedPeriod) -> Int {
+        calendar.dateComponents([.month], from: period.start, to: period.end).month ?? 0
     }
 
     private func dayCount(_ period: ResolvedPeriod) -> Int {

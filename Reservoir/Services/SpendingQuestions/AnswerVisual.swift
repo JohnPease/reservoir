@@ -9,6 +9,7 @@ enum AnswerVisual: Equatable, Sendable {
     case comparison(Comparison)
     case budget(Budget)
     case purchases(Purchases)
+    case trend(Trend)
 
     /// How many rows a card keeps: the regular count at standard text sizes, fewer in `compact`
     /// (larger text), and one fewer again when a scope line takes a row's room, so a card with its
@@ -189,6 +190,60 @@ enum AnswerVisual: Equatable, Sendable {
             let total = AnswerTemplates.whole(matchedTotal)
             if matchedCount > shown { return "\(matchedCount - shown) more, \(total) in total" }
             return matchedCount > 1 ? "\(total) in total" : nil
+        }
+    }
+}
+
+extension AnswerVisual {
+    /// Spending month by month as a row of bars.
+    struct Trend: Equatable, Sendable {
+        struct Bar: Equatable, Sendable {
+            /// "Jul".
+            var label: String
+            /// For VoiceOver: "July", "December so far".
+            var name: String
+            var amountText: String
+            /// Of the largest month, 0...1.
+            var fraction: Double
+            /// The month is not whole (in progress, or the data starts partway through it): drawn lighter.
+            var isSoFar: Bool
+            var isHighest: Bool
+        }
+
+        var title: String
+        var scope: String?
+        /// "Up $160", "Down $160", "No change", or the total when there are not two complete months.
+        var headline: String
+        /// "July to November, $1,240 in total", or "in total".
+        var sub: String
+        var bars: [Bar]
+
+        /// Every amount for up to 6 bars at regular size; otherwise only the highest and the last, so
+        /// the figures never run into each other: when the last bar is too close to the highest for
+        /// both to fit (an amount is about 48 pt wide on a 317 pt chart), only the highest is shown.
+        func showsAmount(at index: Int, isCompact: Bool) -> Bool {
+            if bars.count <= 6, !isCompact { return true }
+            guard bars.indices.contains(index) else { return false }
+            if bars[index].isHighest { return true }
+            guard index == bars.count - 1 else { return false }
+            guard let highest = bars.lastIndex(where: \.isHighest) else { return true }
+            return index - highest >= minimumAmountGap
+        }
+
+        /// How many bars apart two amounts must be to stay readable.
+        var minimumAmountGap: Int { max(1, Int((Double(bars.count) * 48 / 317).rounded(.up))) }
+
+        /// Every month label up to 12 bars; past 12, every third counting back from the last.
+        func showsLabel(at index: Int) -> Bool {
+            bars.count <= 12 || (bars.count - 1 - index) % 3 == 0
+        }
+
+        /// What the caption under the chart says about the lighter bars; nil when there are none.
+        var caption: String? {
+            let soFar = bars.indices.filter { bars[$0].isSoFar }
+            guard let first = soFar.first else { return nil }
+            if soFar.count == 1, first == bars.count - 1 { return "Lighter bar: month in progress" }
+            return soFar.count == 1 ? "Lighter bar: part of a month" : "Lighter bars: part of a month"
         }
     }
 }

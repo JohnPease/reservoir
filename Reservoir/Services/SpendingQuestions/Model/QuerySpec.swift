@@ -9,7 +9,7 @@ import FoundationModels
 struct QuerySpec {
     @Generable(description: "A period of time, named, never a date")
     struct PeriodSpec {
-        @Guide(description: "Which period", .anyOf(RawQuery.PeriodKind.rawValues))
+        @Guide(description: "Which period", .anyOf(RawQuery.PeriodKind.modelValues))
         var kind: String
         @Guide(description: "monthsAgo only: 1 is last month", .range(0...23))
         var monthsAgo: Int?

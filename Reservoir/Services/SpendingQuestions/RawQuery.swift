@@ -16,11 +16,18 @@ struct RawQuery: Equatable, Sendable {
     enum PeriodKind: String, CaseIterable, Sendable {
         case thisMonth, monthsAgo, namedMonth, today, yesterday, namedDay, weekdayAgo
         case thisWeek, lastWeek, lastNDays, sinceMonthStart
+        /// The current month and the ones before it, `nMonths` in all. Never offered to the model:
+        /// the range is read from the question's words in Swift (`QuestionGrounding.lastNMonths`).
+        case lastNMonths
+
+        /// The kinds the model's form may name.
+        static var modelValues: [String] { allCases.filter { $0 != .lastNMonths }.map(\.rawValue) }
     }
 
     /// A named period. Which numbers matter depends on `kind`: `monthsAgo` (0-23) for `.monthsAgo`,
     /// `month` (1-12) for `.namedMonth`, `month` and `day` (1-31) for `.namedDay`, `weekday`
-    /// (1 = Sunday ... 7 = Saturday) for `.weekdayAgo`, `nDays` (1-90) for `.lastNDays`.
+    /// (1 = Sunday ... 7 = Saturday) for `.weekdayAgo`, `nDays` (1-90) for `.lastNDays`, `nMonths`
+    /// (2-24) for `.lastNMonths`.
     struct Period: Equatable, Sendable {
         var kind: PeriodKind
         var monthsAgo: Int?
@@ -28,10 +35,11 @@ struct RawQuery: Equatable, Sendable {
         var day: Int?
         var weekday: Int?
         var nDays: Int?
+        var nMonths: Int?
 
         init(
             _ kind: PeriodKind, monthsAgo: Int? = nil, month: Int? = nil, day: Int? = nil,
-            weekday: Int? = nil, nDays: Int? = nil
+            weekday: Int? = nil, nDays: Int? = nil, nMonths: Int? = nil
         ) {
             self.kind = kind
             self.monthsAgo = monthsAgo
@@ -39,6 +47,7 @@ struct RawQuery: Equatable, Sendable {
             self.day = day
             self.weekday = weekday
             self.nDays = nDays
+            self.nMonths = nMonths
         }
     }
 

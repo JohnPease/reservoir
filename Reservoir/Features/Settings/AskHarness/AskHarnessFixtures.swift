@@ -80,7 +80,7 @@ enum AskHarnessFixtures {
         fixture(47, "Which day of the week do I spend most on restaurants?", .init(intent: .dayPattern, groupBy: [.weekday], categoryText: ["restaurants", "restaurant", "dining"])),
         fixture(48, "Did I spend more on groceries this December than last?", .init(intent: .compare, categoryText: ["groceries", "grocery"])),
         fixture(49, "Compare the first two weeks of December with November's.", .init(intent: .compare)),
-        fixture(50, "How has my Amazon spending changed over 6 months?", .init(intent: .breakdown, groupBy: [.month], merchantText: ["amazon"])),
+        fixture(50, "How has my Amazon spending changed over 6 months?", .init(intent: .breakdown, period: P(.lastNMonths, nMonths: 6), groupBy: [.month], merchantText: ["amazon"])),
         fixture(51, "Which card do I use most for restaurants?", .init(intent: .breakdown, groupBy: [.account], categoryText: ["restaurants", "restaurant", "dining"])),
         fixture(52, "Break this month down by category and card.", .init(intent: .breakdown, period: thisMonth, groupBy: [.category, .account])),
         fixture(53, "What's my average grocery trip?", .init(intent: .total, metric: .average, categoryText: ["groceries", "grocery"])),

@@ -59,6 +59,7 @@ private struct AnswerCardLayout: View {
         case .comparison(let comparison): ComparisonCardBody(comparison: comparison, isCompact: isCompact)
         case .budget(let budget): BudgetCardBody(budget: budget)
         case .purchases(let purchases): PurchasesCardBody(purchases: purchases, isCompact: isCompact)
+        case .trend(let trend): TrendCardBody(trend: trend, isCompact: isCompact)
         case nil: PlainCardBody(card: card)
         }
     }

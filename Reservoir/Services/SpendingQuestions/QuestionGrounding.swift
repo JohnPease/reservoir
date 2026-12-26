@@ -265,6 +265,8 @@ extension QuestionGrounding {
             raw.period = RawQuery.Period(.lastNDays, nDays: days)
         }
 
+        if !periodFromDate { applyMonthRange(to: &raw, question: question) }
+
         // Two named months compared: first mentioned is the period.
         let named = monthsMentioned(question)
         if raw.intent == .compare, named.count == 2, !periodFromDate, !hasWord(question, partOfMonthWords) {
@@ -323,6 +325,78 @@ extension QuestionGrounding {
             if let value = number(index - 1) ?? number(index - 2) { return value }
         }
         return nil
+    }
+
+    private static let trendWords: Set<String> = [
+        "changed", "change", "changing", "trend", "trending", "trended", "increased", "decreased", "risen", "fallen", "grown", "monthly",
+    ]
+    private static let trendPhrases = [
+        "over time", "month by month", "month to month", "by month", "per month", "each month", "every month", "a month",
+        "going up", "going down", "gone up", "gone down", "which month", "what month",
+    ]
+    /// Phrases that say the question is about months as the unit, so a category split alongside is not
+    /// the point ("which categories changed the most over 6 months" is).
+    private static let monthUnitPhrases = [
+        "month by month", "month to month", "by month", "per month", "each month", "every month", "a month", "which month", "what month",
+    ]
+    private static let againstWords: Set<String> = ["before", "prior", "earlier", "than", "versus", "vs"]
+    private static let rangeLeaders: Set<String> = ["last", "past", "previous", "over", "these"]
+    /// The months a question with no number still means: six.
+    static let defaultTrendMonths = 6
+
+    /// N from "over 6 months", "the last six months", "the past few months", "last couple of months";
+    /// nil for "6 months ago", "in 6 months", "the first six months", "last month" and for a single month.
+    /// Not clamped: the resolver does that, so the note is spoken.
+    static func lastNMonths(_ question: String) -> Int? {
+        let tokens = words(question)
+        for (index, token) in tokens.enumerated() where token == "months" {
+            if tokens.indices.contains(index + 1), tokens[index + 1] == "ago" { continue }
+            var numberIndex = index - 1
+            var value: Int?
+            if numberIndex >= 1, tokens[numberIndex] == "of", tokens[numberIndex - 1] == "couple" {
+                value = 2
+                numberIndex -= 1
+            } else if numberIndex >= 0 {
+                let word = tokens[numberIndex]
+                value = Int(word) ?? numberWords[word] ?? (word == "few" ? 3 : word == "couple" ? 2 : nil)
+            }
+            guard let count = value, count >= 2, numberIndex >= 1 else { continue }
+            var leader = numberIndex - 1
+            if ["the", "a"].contains(tokens[leader]), leader >= 1 { leader -= 1 }
+            if rangeLeaders.contains(tokens[leader]) { return count }
+        }
+        return nil
+    }
+
+    /// "Over the last 6 months", "month by month": the period becomes a month range, and a question about
+    /// how spending changed becomes a month-by-month breakdown. Leaves a real two-range comparison
+    /// ("this month against the six before") and a category split alone.
+    private static func applyMonthRange(to raw: inout RawQuery, question: String) {
+        let shapes: [RawQuery.Intent] = [.total, .breakdown, .compare]
+        let months = lastNMonths(question)
+        if let months { raw.period = RawQuery.Period(.lastNMonths, nMonths: months) }
+
+        let hasTrend = hasWord(question, trendWords) || hasPhrase(question, trendPhrases)
+        let asksWhichMonth = hasPhrase(question, ["which month", "what month"])
+        var isTrend = false
+        if months != nil {
+            let against = raw.intent == .compare && hasWord(question, againstWords)
+            let otherSplit = raw.groupBy.contains { $0 != .month } && hasWord(question, splitWords)
+                && !hasPhrase(question, monthUnitPhrases)
+            isTrend = shapes.contains(raw.intent) && raw.metric != .count
+                && (hasTrend || raw.groupBy.contains(.month) || raw.intent == .compare)
+                && !against && !otherSplit
+        } else if hasPhrase(question, ["month by month", "by month", "which month", "what month"]),
+                  (shapes + [.dayPattern]).contains(raw.intent), monthsMentioned(question).isEmpty,
+                  raw.period == nil || raw.period?.kind == .thisMonth {
+            raw.period = RawQuery.Period(.lastNMonths, nMonths: defaultTrendMonths)
+            isTrend = true
+        }
+        guard isTrend else { return }
+        raw.intent = .breakdown
+        raw.groupBy = [.month]
+        raw.comparePeriod = nil
+        if asksWhichMonth, raw.metric == .largest || raw.metric == .smallest { raw.metric = nil }
     }
 
     /// N from "last N days", "past N days" or "previous N days", clamped to 1 to 90.
