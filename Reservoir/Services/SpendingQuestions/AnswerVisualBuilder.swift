@@ -121,10 +121,10 @@ enum AnswerVisualBuilder {
         let headline: String
         let sub: String
         if let first = trend.firstComplete, let last = trend.lastComplete {
-            let difference = last.amount - first.amount
-            let rounded = BudgetSummaryCalculator.wholeDollars(abs(difference))
-            headline = rounded == 0 ? "No change" : "\(difference > 0 ? "Up" : "Down") \(AnswerTemplates.whole(rounded))"
-            sub = "\(phrase.monthName(first.start)) to \(phrase.monthName(last.start)), \(AnswerTemplates.whole(trend.total)) in total"
+            // From the rounded months, so the headline agrees with the two figures the answer speaks.
+            let difference = BudgetSummaryCalculator.wholeDollars(last.amount) - BudgetSummaryCalculator.wholeDollars(first.amount)
+            headline = difference == 0 ? "No change" : "\(difference > 0 ? "Up" : "Down") \(AnswerTemplates.whole(abs(difference)))"
+            sub = "\(phrase.monthName(first.start)) to \(phrase.monthName(last.start)). \(AnswerTemplates.whole(trend.total)) in \(trend.months.count) months"
         } else {
             headline = AnswerTemplates.whole(trend.total)
             sub = "in total"

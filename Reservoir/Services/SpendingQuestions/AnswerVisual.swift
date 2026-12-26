@@ -214,7 +214,7 @@ extension AnswerVisual {
         var scope: String?
         /// "Up $160", "Down $160", "No change", or the total when there are not two complete months.
         var headline: String
-        /// "July to November, $1,240 in total", or "in total".
+        /// "July to November. $1,170 in 6 months" (the total includes the month in progress), or "in total".
         var sub: String
         var bars: [Bar]
 

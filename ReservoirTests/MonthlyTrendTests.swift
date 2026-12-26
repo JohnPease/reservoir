@@ -396,7 +396,7 @@ final class MonthlyTrendTests: XCTestCase {
         XCTAssertEqual(card.title, "Last 6 months")
         XCTAssertEqual(card.scope, "Amazon")
         XCTAssertEqual(card.headline, "Up $160")
-        XCTAssertEqual(card.sub, "July to November, $1,170 in total")
+        XCTAssertEqual(card.sub, "July to November. $1,170 in 6 months")
         XCTAssertEqual(card.bars.map(\.label), ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
         XCTAssertEqual(card.bars.map(\.name), ["July", "August", "September", "October", "November", "December so far"])
         XCTAssertEqual(card.bars.map(\.amountText), ["$150", "$80", "$0", "$410", "$310", "$220"])
@@ -411,6 +411,8 @@ final class MonthlyTrendTests: XCTestCase {
     func test_headlineWhenDownOrTheSameOrNotComparable() throws {
         XCTAssertEqual(try visual(monthly([300, 10, 10, 10, 100, 5])).headline, "Down $200")
         XCTAssertEqual(try visual(monthly([100, 10, 10, 10, 100.2, 5])).headline, "No change")
+        // $150 to $151 as spoken, though the exact difference is 20 cents.
+        XCTAssertEqual(try visual(monthly([150.4, 10, 10, 10, 150.6, 5])).headline, "Up $1")
         let partial = try visual(Support.dataset([Support.row(11, 20, 90, "Amazon"), Support.row(12, 4, 220, "Amazon")]))
         XCTAssertEqual(partial.headline, "$310")
         XCTAssertEqual(partial.sub, "in total")
