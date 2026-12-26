@@ -93,7 +93,11 @@ enum AnswerTemplates {
         var spoken = body.spoken
         if let note = clampNote(request.clamps, calendar: dataset.calendar) { spoken += " " + note }
         if let note = staleSyncNote(dataset) { spoken += " " + note }
-        return SpendingAnswer(spoken: spoken, card: body.card)
+        var card = body.card
+        card.visual = AnswerVisualBuilder.visual(for: result, request: request, dataset: dataset)
+        return SpendingAnswer(
+            spoken: spoken, card: card, context: AnswerFollowUps.context(for: result, request: request, dataset: dataset)
+        )
     }
 
     private static func totalAnswer(_ total: TotalResult, _ request: QueryRequest, _ phrase: PeriodPhrase) -> SpendingAnswer {
@@ -233,7 +237,7 @@ enum AnswerTemplates {
     }
 
     /// At most two names, then a count of the rest.
-    private static func namedList(_ names: [String]) -> String {
+    static func namedList(_ names: [String]) -> String {
         let unique = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         if unique.count <= 2 { return list(unique) }
         return "\(unique[0]), \(unique[1]) and \(unique.count - 2) more"
@@ -275,7 +279,7 @@ enum AnswerTemplates {
         }
     }
 
-    private static func merchantName(_ name: String) -> String { name.isEmpty ? "an unnamed merchant" : name }
+    static func merchantName(_ name: String) -> String { name.isEmpty ? "an unnamed merchant" : name }
 
     static func whole(_ amount: Decimal) -> String { BudgetSummaryCalculator.whole(amount) }
 

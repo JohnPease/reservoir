@@ -60,6 +60,16 @@ struct PeriodPhrase {
         }
     }
 
+    /// The heading of a visual card: "December so far" for the month in progress, otherwise `title`.
+    func cardTitle(_ period: ResolvedPeriod) -> String {
+        switch period.kind {
+        case .thisMonth, .sinceMonthStart, .monthsAgo, .namedMonth:
+            return period.isInProgress ? monthName(period.start, includingYear: false) + " so far" : title(period)
+        default:
+            return title(period)
+        }
+    }
+
     /// A period used as the other side of a comparison: "November", "the same days of November",
     /// "the previous 14 days".
     func comparisonName(_ period: ResolvedPeriod) -> String {
@@ -81,9 +91,17 @@ struct PeriodPhrase {
 
     /// "November", with the year when it is not this year.
     func monthName(_ date: Date) -> String {
-        let name = BudgetSummaryCalculator.formatted(date, "MMMM", calendar: calendar)
-        return isThisYear(date) ? name : name + " " + BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar)
+        monthName(date, includingYear: !isThisYear(date))
     }
+
+    /// "November", or "November 2025" when `includingYear`.
+    func monthName(_ date: Date, includingYear: Bool) -> String {
+        let name = BudgetSummaryCalculator.formatted(date, "MMMM", calendar: calendar)
+        return includingYear ? name + " " + BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar) : name
+    }
+
+    /// Whether `date` falls in the year of `now`.
+    func isInCurrentYear(_ date: Date) -> Bool { isThisYear(date) }
 
     /// "Saturday, December 20", with the year when it is not this year.
     func dayName(_ date: Date) -> String {

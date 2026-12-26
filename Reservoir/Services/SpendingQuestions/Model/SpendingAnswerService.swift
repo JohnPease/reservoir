@@ -7,6 +7,9 @@ import os
 @available(iOS 27.0, *)
 protocol SpendingAnswering: Sendable {
     func answer(_ question: String) async -> SpendingAnswer
+    /// The answer a card button asks for, from the request the card was built from. Never calls the
+    /// model: Swift builds the new request and runs it.
+    func answer(_ followUp: AnswerFollowUp, to request: QueryRequest) async -> SpendingAnswer
 }
 
 /// The live pipeline: on-device model fills the form, Swift validates it, runs it over the data,
@@ -87,6 +90,19 @@ final class LiveSpendingAnswerService: SpendingAnswering {
 
     func answer(_ question: String) async -> SpendingAnswer {
         await run(question).answer
+    }
+
+    func answer(_ followUp: AnswerFollowUp, to request: QueryRequest) async -> SpendingAnswer {
+        guard let dataset = await datasetProvider() else {
+            SpendingQueryLog.logger.error("store unavailable")
+            return AnswerTemplates.storeUnavailable
+        }
+        guard let next = AnswerFollowUps.request(for: followUp, from: request, dataset: dataset) else {
+            return AnswerTemplates.notYetSupported
+        }
+        let result = SpendingQueryExecutor.execute(next, in: dataset)
+        SpendingQueryLog.logger.info("follow-up \(followUp.rawValue, privacy: .public)")
+        return AnswerTemplates.answer(for: result, request: next, dataset: dataset)
     }
 
     /// Starts loading the model so the first question does not pay for it. The session it makes

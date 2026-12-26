@@ -5,6 +5,8 @@ struct SpendingAnswer: Equatable, Sendable {
     /// One to three sentences.
     var spoken: String
     var card: AnswerCard
+    /// What the card's buttons need; nil for a fixed line, which offers only "Open" (to Today).
+    var context: AnswerContext?
 }
 
 /// The static card under a spoken answer.
@@ -23,13 +25,16 @@ struct AnswerCard: Equatable, Sendable {
     var totalText: String?
     /// Matches beyond `rows`, shown as "+N more".
     var moreCount: Int
+    /// The drawn version of the answer; nil keeps the plain text layout (fixed lines, nothing found).
+    var visual: AnswerVisual?
 
     static let maximumRows = 10
 
-    init(title: String, rows: [Row] = [], totalText: String? = nil, moreCount: Int = 0) {
+    init(title: String, rows: [Row] = [], totalText: String? = nil, moreCount: Int = 0, visual: AnswerVisual? = nil) {
         self.title = title
         self.rows = Array(rows.prefix(Self.maximumRows))
         self.totalText = totalText
         self.moreCount = moreCount
+        self.visual = visual
     }
 }

@@ -1384,7 +1384,7 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
 ### Ask Reservoir (reservoir-9li, spike)
 
 "Hey Siri, ask Reservoir" is a two-turn App Shortcut: Siri asks "What do you want to know?", the answer
-is spoken (1-3 sentences, always naming the dates and names it used) and a static card is shown. The
+is spoken (1-3 sentences, always naming the dates and names it used) and a card is shown (see Answer cards below). The
 spike proves the chain and measures the on-device model; it is not the finished feature.
 
 ```
@@ -1394,6 +1394,26 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
          -> AnswerTemplates -> SpendingAnswer (spoken + card)
 ```
 
+- **Answer cards.** Under the spoken answer Siri shows a drawn card (`AnswerCardView`): a total with a bar
+  against the month before, a category breakdown, a month-on-month comparison, the budget droplet, or a purchase
+  list. `AnswerVisualBuilder` works out every figure and phrase from the same `QueryResult` that is spoken (the
+  spoken text is untouched), and the views only draw; answers with no card of their own (fixed lines, nothing
+  found, an inactive budget) keep the plain text layout. A card with its buttons stays within Siri's 340 pt guide
+  at standard and larger text (text is capped at `.xLarge`; above `.large` the lists show fewer rows). Buttons:
+  up to two follow-ups ("By category", "vs November", "Biggest") and "Open in Reservoir". A follow-up never calls
+  the model: `AnswerFollowUps` builds the new `QueryRequest` from the answer's own period and filters and
+  `LiveSpendingAnswerService.answer(_:to:)` runs it, and a follow-up that would find nothing is not offered.
+  The main intent keeps the answer in `AnswerSnippetStore` (memory only, newest 10) and returns
+  `AnswerSnippetIntent`; the buttons run `ShowFollowUpIntent` and `OpenReservoirScreenIntent`, whose parameters
+  are only an opaque answer id (and a follow-up kind), never a name, amount or question.
+- **Opening a screen.** `AppRoute` is the set of screens an answer can open on Today's stack, carried as
+  `reservoir://today`, `budget`, `categories?month=2026-12` and `charges?month=2026-12` with `&merchant=`,
+  `&category=`/`&detailed=` or `&uncategorized=1`. Any app can open these URLs, so parsing rejects malformed
+  links, months in the future or more than ten years back, and over-long text. `RootTabView` selects Today and
+  hands the route to `TodayView`, which replaces its navigation path with it (once, also on a cold launch); the
+  plain `reservoir://today` link (the widget's) still only selects the tab. "Open" on a purchase list or a
+  one-merchant total shows `CategoryChargesView` in its all-categories mode, which lists exactly the
+  transactions the Total answer adds up.
 - **On-device only, with one Siri exception.** Reservoir works out every answer on the phone: every
   `LanguageModelSession` uses `SystemLanguageModel.default`, the app makes no network calls, and
   `PrivateCloudComputeLanguageModel` is forbidden everywhere. The model only fills the form; it never computes a

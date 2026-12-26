@@ -21,5 +21,6 @@ enum SpendingAnswerRegistration {
     static func register(stack: AppDataStack, in manager: AppDependencyManager = .shared) {
         let holder = SpendingAnswererHolder(makeAnswerer(stack: stack))
         manager.add(dependency: holder)
+        manager.add(dependency: AnswerSnippetStore())
     }
 }

@@ -5,15 +5,14 @@ import SwiftUI
 struct CategorySummaryCard: View {
     let transactions: [SpendTransaction]
     let referenceDate: Date
+    var calendar: Calendar = .current
 
     var body: some View {
         let entries = transactions.map(CategorySpendCalculator.Entry.init)
         let summary = CategorySpendCalculator.month(containing: referenceDate, entries: entries, now: referenceDate)
         let callout = CategorySpendCalculator.callouts(month: referenceDate, entries: entries, now: referenceDate).first
         if let top = summary.rows.first(where: { $0.category != nil && $0.amount > 0 }) {
-            NavigationLink {
-                CategoryBreakdownView()
-            } label: {
+            NavigationLink(value: AppRoute.categories(month: .init(containing: referenceDate, calendar: calendar))) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Spending by category · \(referenceDate.formatted(.dateTime.month(.wide)))")

@@ -20,6 +20,9 @@ enum AppTab: Hashable {
 @Observable
 final class TabSelection {
     var selected: AppTab = .today
+    /// A screen on Today's stack that a link asked for. `TodayView` takes it (once) on appear and on
+    /// change, so it also works on a cold launch, before Today exists.
+    var pendingRoute: AppRoute?
 }
 
 struct RootTabView: View {
@@ -161,10 +164,17 @@ struct RootTabView: View {
         )
     }
 
-    /// The widget and budget warning notifications open Today; a connection alert opens Settings.
+    /// The widget and budget warning notifications open Today; a connection alert opens Settings; an
+    /// answer card opens the screen behind it.
     private func handleDeepLink(_ url: URL) {
         if WidgetDeepLink.isToday(url) { tabSelection.selected = .today }
         if AppDeepLink.isSettings(url) { tabSelection.selected = .settings }
+        // A screen behind an answer card: Today, with it pushed. The plain Today link above is the
+        // widget's and leaves whatever Today is showing as it was.
+        if let route = AppRoute(url: url, now: todayClock.referenceDate, calendar: calendar), route != .today {
+            tabSelection.selected = .today
+            tabSelection.pendingRoute = route
+        }
     }
 
     private func handlePendingDeepLink() {

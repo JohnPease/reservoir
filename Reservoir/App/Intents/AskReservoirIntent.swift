@@ -13,7 +13,7 @@ final class SpendingAnswererHolder: Sendable {
 }
 
 /// "Ask Reservoir": Siri asks "What do you want to know?", then speaks the answer and shows a
-/// static card. Runs in the background; the app is not opened. The answerer is a dependency so
+/// card with buttons (`AnswerSnippetIntent`). Runs in the background; the app is not opened. The answerer is a dependency so
 /// tests can supply a fake; the app registers the live one (see `SpendingAnswerRegistration`).
 /// On iOS 27.3 and later Siri's assistant can also pass a one-sentence question straight to it
 /// (see `AskReservoirTool.swift`); that question is written by another model, so it is capped.
@@ -44,16 +44,18 @@ struct AskReservoirIntent: AppIntent {
     var question: String
 
     @Dependency var answerer: SpendingAnswererHolder
+    @Dependency var store: AnswerSnippetStore
 
     /// `question` limited to `maximumQuestionLength` characters.
     static func capped(_ question: String) -> String {
         String(question.prefix(maximumQuestionLength))
     }
 
-    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog & ShowsSnippetView {
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog & ShowsSnippetIntent {
         let answer = await answerer.answerer.answer(Self.capped(question))
+        let id = store.add(answer)
         return .result(
-            value: answer.spoken, dialog: IntentDialog(stringLiteral: answer.spoken), view: AnswerCardView(card: answer.card)
+            value: answer.spoken, dialog: IntentDialog(stringLiteral: answer.spoken), snippetIntent: AnswerSnippetIntent(answerID: id)
         )
     }
 }

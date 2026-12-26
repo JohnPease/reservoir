@@ -196,9 +196,41 @@ enum SpendingQueryExecutor {
         .name
     }
 
+    // MARK: - The month before
+
+    /// The month before a whole calendar month, as far as a card or a follow-up compares it.
+    struct PriorMonth: Equatable, Sendable {
+        /// The first day of the month before.
+        var start: Date
+        /// The last day compared: the same day as today's when the month is in progress (cut at the
+        /// month's end, so March 30 against February stops at the 28th), else the month's last day.
+        var lastComparedDay: Date
+        /// Spend over the days compared; equals the comparison answer's `previousTotal`.
+        var toDate: Decimal
+        /// The whole month's spend.
+        var total: Decimal
+    }
+
+    /// The month before `period`, with `filters`; nil unless `period` is a whole calendar month and
+    /// the data reaches back to the start of the month before, so a missing history is never read as
+    /// a month with no spending. Uses `CategorySpendCalculator.month` for both figures, the path the
+    /// comparison answer takes, so the numbers agree.
+    static func priorMonth(of period: ResolvedPeriod, filters: ResolvedFilters, in dataset: SpendingDataset) -> PriorMonth? {
+        let calendar = dataset.calendar
+        guard isWholeMonth(period, calendar),
+              let prior = PeriodResolver.previousEquivalent(of: period, now: dataset.now, calendar: calendar),
+              let earliest = dataset.earliestDate, earliest <= prior.start,
+              let lastDay = calendar.date(byAdding: .day, value: -1, to: prior.end)
+        else { return nil }
+        let entries = rows(matching: filters, dataset).map(\.entry)
+        let current = CategorySpendCalculator.month(containing: period.start, entries: entries, now: dataset.now, calendar: calendar)
+        let before = CategorySpendCalculator.month(containing: prior.start, entries: entries, now: dataset.now, calendar: calendar)
+        return PriorMonth(start: prior.start, lastComparedDay: lastDay, toDate: current.previousTotal, total: before.total)
+    }
+
     // MARK: - Month checks
 
-    private static func isWholeMonth(_ period: ResolvedPeriod, _ calendar: Calendar) -> Bool {
+    static func isWholeMonth(_ period: ResolvedPeriod, _ calendar: Calendar) -> Bool {
         guard let month = calendar.dateInterval(of: .month, for: period.start) else { return false }
         return month.start == period.start && month.end == period.end
     }

@@ -16,6 +16,15 @@ private final class FakeAnswerer: SpendingAnswering, @unchecked Sendable {
         lock.withLock { questions.append(question) }
         return reply
     }
+
+    func answer(_ followUp: AnswerFollowUp, to request: QueryRequest) async -> SpendingAnswer {
+        lock.withLock { followUps.append(followUp) }
+        return followUpReply ?? reply
+    }
+
+    private var followUps: [AnswerFollowUp] = []
+    var askedFollowUps: [AnswerFollowUp] { lock.withLock { followUps } }
+    var followUpReply: SpendingAnswer?
 }
 
 @available(iOS 27.0, *)
@@ -34,6 +43,7 @@ final class AskReservoirIntentTests: XCTestCase {
 
         var intent = AskReservoirIntent()
         intent.answerer = SpendingAnswererHolder(fake)
+        intent.store = AnswerSnippetStore()
         intent.question = "how much did I spend this month"
         let result = try await intent.perform()
 
@@ -46,6 +56,7 @@ final class AskReservoirIntentTests: XCTestCase {
         let fake = FakeAnswerer(reply: SpendingAnswer(spoken: "ok", card: AnswerCard(title: "t")))
         var intent = AskReservoirIntent()
         intent.answerer = SpendingAnswererHolder(fake)
+        intent.store = AnswerSnippetStore()
         intent.question = String(repeating: "a", count: 2_000)
         _ = try await intent.perform()
         XCTAssertEqual(fake.asked.first?.count, 500)
@@ -60,6 +71,7 @@ final class AskReservoirIntentTests: XCTestCase {
         let fake = FakeAnswerer(reply: SpendingAnswer(spoken: "You spent $5.", card: AnswerCard(title: "t")))
         var intent = AskReservoirIntent()
         intent.answerer = SpendingAnswererHolder(fake)
+        intent.store = AnswerSnippetStore()
         intent.question = "q"
         let result = try await intent.perform()
         XCTAssertEqual(result.value, "You spent $5.")
