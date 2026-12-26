@@ -1381,6 +1381,111 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
   `PlaidServiceLive`; only its status mapping is tested). Real permission prompts, delivery and
   tap handling are manual (checklist under Testing).
 
+### Ask Reservoir (reservoir-9li, spike)
+
+"Hey Siri, ask Reservoir" is a two-turn App Shortcut: Siri asks "What do you want to know?", the answer
+is spoken (1-3 sentences, always naming the dates and names it used) and a card is shown (see Answer cards below). The
+spike proves the chain and measures the on-device model; it is not the finished feature.
+
+```
+question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
+         -> QueryValidator (dates, names, clamps) -> QueryRequest
+         -> SpendingQueryExecutor over a SpendingDataset snapshot -> QueryResult
+         -> AnswerTemplates -> SpendingAnswer (spoken + card)
+```
+
+- **Answer cards.** Under the spoken answer Siri shows a drawn card (`AnswerCardView`): a total with a bar
+  against the month before, a category breakdown, a month-on-month comparison, the budget droplet, or a purchase
+  list. `AnswerVisualBuilder` works out every figure and phrase from the same `QueryResult` that is spoken (the
+  spoken text is untouched), and the views only draw; answers with no card of their own (fixed lines, nothing
+  found, an inactive budget) keep the plain text layout. A card with its buttons stays within Siri's 340 pt guide
+  at standard and larger text (text is capped at `.xLarge`; above `.large` the lists show fewer rows). Buttons:
+  up to two follow-ups ("By category", "vs November", "Biggest") and "Open in Reservoir". A follow-up never calls
+  the model: `AnswerFollowUps` builds the new `QueryRequest` from the answer's own period and filters and
+  `LiveSpendingAnswerService.answer(_:to:)` runs it, and a follow-up that would find nothing is not offered.
+  The main intent keeps the answer in `AnswerSnippetStore` (memory only, newest 10) and returns
+  `AnswerSnippetIntent`; the buttons run `ShowFollowUpIntent` and `OpenReservoirScreenIntent`, whose parameters
+  are only an opaque answer id (and a follow-up kind), never a name, amount or question.
+- **Month by month.** "How has my Amazon spending changed over 6 months?" and "the last 3 months" are read in
+  Swift, not by the model: `QuestionGrounding.lastNMonths` finds the count in the question's words ("over 6
+  months", "the past few months"; not "6 months ago") and sets a `.lastNMonths` period (the current month and the
+  ones before it, at most 24, which the model's form never lists). A question about how spending changed (or
+  grouped by month, or "which month") becomes a month-by-month breakdown; a real two-range comparison and a
+  category split are left alone. `SpendingQueryExecutor` returns `MonthlyTrend`, each month from
+  `CategorySpendCalculator.month` (months before the data starts are left out, and the month it starts in counts as
+  part of a month), `AnswerTemplates` says the first and last whole months, the month in progress, the highest
+  month and the total, and `TrendCardBody` draws one bar per month with the lighter bars captioned. Follow-ups
+  are "By category" and "Biggest" over the whole range; "Open" goes to the latest month with a charge for a named
+  merchant or category.
+- **Opening a screen.** `AppRoute` is the set of screens an answer can open on Today's stack, carried as
+  `reservoir://today`, `budget`, `categories?month=2026-12` and `charges?month=2026-12` with `&merchant=`,
+  `&category=`/`&detailed=` or `&uncategorized=1`. Any app can open these URLs, so parsing rejects malformed
+  links, months in the future or more than ten years back, and over-long text. `RootTabView` selects Today and
+  hands the route to `TodayView`, which replaces its navigation path with it (once, also on a cold launch); the
+  plain `reservoir://today` link (the widget's) still only selects the tab. "Open" on a purchase list or a
+  one-merchant total shows `CategoryChargesView` in its all-categories mode, which lists exactly the
+  transactions the Total answer adds up.
+- **On-device only, with one Siri exception.** Reservoir works out every answer on the phone: every
+  `LanguageModelSession` uses `SystemLanguageModel.default`, the app makes no network calls, and
+  `PrivateCloudComputeLanguageModel` is forbidden everywhere. The model only fills the form; it never computes a
+  figure or writes a date. Swift does all the math, and a period is resolved to the most recent occurrence (the
+  model never supplies a year). The one exception, allowed on 2026-12-25: on iOS 27.3 and later Siri's assistant
+  can pass a one-sentence question to Ask Reservoir as a tool (`AskReservoirTool.swift`). When it does, Siri sees
+  the question and the answer, and Apple may process them on its Private Cloud Compute servers. The question is
+  written by Siri's model, so it is cut to 500 characters, and it only goes into the on-device form and Swift
+  checks. Asking from the Shortcuts app or Spotlight works as before. A reported side effect of adding a tool
+  intent is that the App Shortcut phrases ("Ask Reservoir ...") stop being available to Siri itself; they are kept
+  because they still work in Shortcuts and Spotlight. `OnDeviceOnlyGuardTests` fails if the cloud model appears
+  anywhere, or if tool intents appear in any file other than `AskReservoirTool.swift`. The intent also returns the
+  spoken answer as a text value next to the dialog and card.
+- **Same numbers as the app.** Spending is every `SpendTransaction` (no account filter), mapped by
+  `CategorySpendCalculator.Entry.init(_:)`; month-by-category answers and comparisons go through
+  `CategorySpendCalculator.month(...)`, so they equal Spending by category (same-days comparison for a month
+  in progress). Budget answers repeat `BudgetSummaryCalculator`'s own sentences word for word
+  (`BudgetFacts`); spending answers say "in total" and never "budget".
+- **Where it lives.** Pure logic, no availability gate, in `Services/SpendingQuestions/` (`SpendingDataset`,
+  `RawQuery`, `QueryValidator`, `PeriodResolver`, `NameMatcher`, `SpendingQueryExecutor`, `AnswerTemplates`,
+  `PeriodPhrase`, `SpendingQueryLog`). The FoundationModels pieces (`QuerySpec`, `LiveSpendingAnswerService`)
+  are in `Services/SpendingQuestions/Model/` and the intent, shortcut, card view and registration in
+  `App/Intents/`, all `@available(iOS 27.0, *)`. The deployment target stays iOS 17.0; FoundationModels is
+  weak-linked (`LC_LOAD_WEAK_DYLIB`), so the app still launches on iOS 17.
+- **Privacy.** Logs (`Logger`, category `siri`) record enum fields, month offsets, which form fields were
+  filled, name-match kinds, clamps, timings and token counts. Never amounts, merchant, category or account
+  names, or the question text.
+- **Spike support.** Totals (sum, count), breakdowns by category, merchant or fixed/variable, month-over-month
+  comparison by category, transaction lists and budget status. Anything else is understood and answered with
+  "I can't answer that kind of question yet" (`QueryResult.notYetSupported`).
+- **Debug harness.** In debug builds, Settings > Ask Reservoir harness asks a free-text question and shows the
+  form, the validated request, the answer, the card, timings and token counts, or runs the phrasing catalog
+  (`AskHarnessFixtures`, expectations written before running) and scores spec accuracy, the budget/this
+  month/last month/yesterday group, name matching and latency. It runs on the phone's real data. Each
+  catalog run also writes `Documents/ask-harness-results.json` in the app sandbox (`HarnessReport`: scores,
+  timings, token counts (input, output, schema and instructions) and the model's form output for each synthetic phrase, never answers, amounts or
+  anything else from the store); a second "Run held-out" button runs `AskHarnessFixtures.heldOut`, wordings nothing
+  is tuned against, into `Documents/ask-harness-heldout.json` and "Run held-out 2" runs `AskHarnessFixtures.heldOut2` into `ask-harness-heldout2.json` (the report's `set` field
+  says which list);
+  share it from the screen or pull it with `xcrun devicectl device copy from`.
+- **Prompt.** `LiveSpendingAnswerService.instructions` lists every intent, period kind, name rule and metric with
+  worked examples that deliberately avoid the catalog's wording; the `QuerySpec` guides describe every allowed
+  value, `groupBy` elements are constrained to `RawQuery.Dimension`, and `QuerySpec.raw` drops empty or
+  placeholder names. `QuerySpec.raw(question:)` also drops names the question does not contain, `false`
+  flags, and sort/limit outside a transactions list; weekdays are named ("tuesday") and mapped to 1-7 in Swift.
+  `QueryValidator` uses a category word found in the merchant field (or the reverse) as the other kind and
+  records `Clamp.nameKindSwapped`. The harness reports a second, end-to-end score taken from the validated
+  request (`endToEndScore` in the JSON: counts and field names only) next to the raw one; budget questions are
+  scored on intent alone because the budget answer ignores every filter.
+- **Grounding.** `QuestionGrounding` ties every filter to the question's words in Swift: fixed/variable only with
+  bills/everyday-type words, amounts only with a digit, pending/manual only with their words, and an explicit
+  month-and-day (found with `NSDataDetector`, read from the matched text) replaces the model's period
+  (`periodFromDate` in the trace and log). A day pattern with no time grouping gets one from the question's
+  words. The validator also swaps merchant and account names, and splits "gas and groceries" into a union of
+  categories. Accounts match by name, official name, bank name or last four digits (`SpendingDataset.accounts`);
+  a bank shared by several accounts matches them all and is spoken as "your 2 Chase accounts". `QuestionGrounding.refine` also fixes the shape the question's words decide (count without split
+  words is a total, average words set the metric, two named months fill a comparison, half/week/day-of-month
+  phrases make a day pattern, card words add an account split, bills versus everyday is a split, a charge with an
+  amount is a transaction list, counted lists ("five biggest", "top 10") set the limit, "last N days" is an exact
+  day count, bills named as a category become the fixed filter, requests to send, set or transfer are unsupported, "what do I pay for X" is a last purchase).
+
 ## Technical details
 
 - **Minimum iOS version**: 17.0 (required for SwiftData and `@Observable`)
@@ -1513,6 +1618,8 @@ and, best effort, in a background refresh (see "Background refresh (reservoir-kq
   and/or savings limit), with over-budget, syncing, choose-accounts,
   set-up, estimate-after-midnight and needs-refresh states. See "Home screen
   widget" under Architecture above.
+- **Ask Reservoir** (reservoir-9li spike, iOS 27 only): ask Siri a question about your spending or budget and
+  hear a short answer plus a card. Spike scope only; see "Ask Reservoir" under Architecture above.
 - 🚧 Everything else is still in progress — see
   [`docs/PROJECT_SPEC.md`](docs/PROJECT_SPEC.md) and the `reservoir-adq`
   epic (`bd show reservoir-adq`) for what's left.
@@ -1634,6 +1741,17 @@ push, server or `BGProcessingTask`.
   (`ReservoirUITests/XCUIApplication+TestHelpers.swift`), which sets
   `UITEST_DISABLE_WIDGET_PUBLISH=1` so the widget publisher is a no-op and a UI
   test never writes the real App Group snapshot or reloads widget timelines.
+- Ask Reservoir (9li): unit tests cover the dataset snapshot (rows, entries equal to `Entry.init`, budget facts equal
+  to the calculator), the validator (every period kind, year resolution, clamps, a DST zone), name matching,
+  the executor (parity with `CategorySpendCalculator.month`), answer wording, log redaction and the on-device-only
+  scan. The `iOS 27` tests (`AskReservoirModelTests`, `AskReservoirIntentTests`) skip on older simulators; run them on an
+  iOS 27 simulator. The model's wording, Siri routing and the debug harness are manual on the phone. Manual checklist:
+  1. Settings > Ask Reservoir harness > Run catalog: read the accuracy figures against the spike go/no-go bar.
+  2. "Hey Siri, ask Reservoir", then a question: it is heard, answered aloud and shows the card.
+  3. Airplane mode: the same works.
+  4. Compare 10 spoken numbers with Spending by category and Today.
+  5. "How has my Amazon spending changed over 6 months?": ask it by voice, then compare the bars with the merchant's
+     charges (Open, then the months) for two of the months.
 - Month droplet (reservoir-kjk): unit tests cover `MonthDropletCalculator` and the identities with
   `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
   pages and check each page's stat row. Swipe slowly between the pages in portrait and landscape (no jump or clipping),

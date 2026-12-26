@@ -83,16 +83,19 @@ enum TransactionsScreenCalculator {
 
     /// The charges behind one category row (reservoir-473): `category` (nil = uncategorized),
     /// optionally narrowed to one detailed label and/or merchant, inside `interval`; newest first.
+    /// With `allCategories` the category is not looked at at all (every charge, uncategorized
+    /// included), which an answer card's "Open" uses for "all charges" and for one merchant.
     static func charges(
         _ transactions: [SpendTransaction],
         category: String?,
         detailed: String?? = nil,
         merchant: String? = nil,
+        allCategories: Bool = false,
         in interval: DateInterval
     ) -> [SpendTransaction] {
         transactions
             .filter { transaction in
-                guard transaction.category == category, transaction.date >= interval.start, transaction.date < interval.end
+                guard allCategories || transaction.category == category, transaction.date >= interval.start, transaction.date < interval.end
                 else { return false }
                 if let merchant, CategorySpendCalculator.merchantKey(transaction.merchantName) != CategorySpendCalculator.merchantKey(merchant) {
                     return false

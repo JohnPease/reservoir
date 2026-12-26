@@ -57,6 +57,8 @@ struct TodayView: View {
     /// Which page of the budget hero is showing (reservoir-kjk). Held here, above the layout switch,
     /// so it survives a fold, an unfold or a rotation; never persisted, so Today opens on the daily page.
     @State private var heroPage: HeroPage = .today
+    /// The screens pushed on Today, so a link (an answer card's "Open") can replace them.
+    @State private var path: [AppRoute] = []
 
     private let calendar: Calendar = .current
     private let logger = Logger(subsystem: "com.reservoir.app", category: "TodayView")
@@ -146,12 +148,12 @@ struct TodayView: View {
 
         // The pieces, laid out by `ScreenLayout` below (reservoir-h2k). The lead content is built
         // per branch (with or without the tank), so the panes layout doesn't build an unused copy.
-        let categories = CategorySummaryCard(transactions: transactions, referenceDate: todayClock.referenceDate)
+        let categories = CategorySummaryCard(transactions: transactions, referenceDate: todayClock.referenceDate, calendar: calendar)
         let recent = RecentTransactionsSection(
             transactions: recentTransactions,
             outliers: CategorySpendCalculator.outliers(entries: entries, recurring: recurring, calendar: calendar)
         )
-        let heading = MonthHeadingCard(transactions: transactions, referenceDate: todayClock.referenceDate)
+        let heading = MonthHeadingCard(transactions: transactions, referenceDate: todayClock.referenceDate, calendar: calendar)
         let upcoming = UpcomingBillsCard(recurring: recurring, referenceDate: todayClock.referenceDate, calendar: calendar)
         let addButton = Button {
             isShowingAddTransaction = true
@@ -162,7 +164,7 @@ struct TodayView: View {
         .buttonStyle(ReservoirPrimaryButtonStyle())
         .accessibilityIdentifier("today.addTransaction")
 
-        NavigationStack {
+        NavigationStack(path: $path) {
             GeometryReader { proxy in
                 switch ScreenLayout.layout(for: proxy.size) {
                 case .column:
@@ -237,7 +239,12 @@ struct TodayView: View {
                 .background(Color("ReservoirBackground"))
             }
             .navigationTitle(dateHeaderText)
+            .navigationDestination(for: AppRoute.self) { route in
+                RouteDestination(route: route, calendar: calendar)
+            }
         }
+        .onAppear(perform: takePendingRoute)
+        .onChange(of: tabSelection.pendingRoute) { takePendingRoute() }
         .sheet(isPresented: $isShowingAddTransaction) {
             TransactionEntryView(mode: .create, accessibilityIdentifier: "today.addTransactionSheet")
         }
@@ -248,6 +255,22 @@ struct TodayView: View {
             BudgetFormView(mode: .create, accessibilityIdentifier: "today.createBudgetSheet")
         }
         .saveErrorAlert($dismissError)
+    }
+
+    /// Shows the screen a link asked for, once: the stack is replaced, never added to. Today pops to
+    /// the root, and the budget route also turns the hero to its month page.
+    private func takePendingRoute() {
+        guard let route = tabSelection.pendingRoute else { return }
+        tabSelection.pendingRoute = nil
+        switch route {
+        case .today:
+            path = []
+        case .budgetMonth:
+            path = []
+            heroPage = .month
+        case .categories, .charges:
+            path = [route]
+        }
     }
 
     /// The lead content: the hero (or its tank, when `tank` is given), completion banners and the

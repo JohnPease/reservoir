@@ -8,6 +8,8 @@ struct CategoryChargesView: View {
     let category: String?
     var detailed: String?? = nil
     var merchant: String? = nil
+    /// Every charge in the month, whatever its category (`category` is then ignored).
+    var allCategories = false
     let month: Date
     /// Shown inside another screen (the wide ledger spread), so it adds no navigation title.
     var isEmbedded = false
@@ -18,7 +20,7 @@ struct CategoryChargesView: View {
     var body: some View {
         let interval = Calendar.current.dateInterval(of: .month, for: month)
             ?? DateInterval(start: month, duration: 0)
-        let charges = TransactionsScreenCalculator.charges(transactions, category: category, detailed: detailed, merchant: merchant, in: interval)
+        let charges = TransactionsScreenCalculator.charges(transactions, category: category, detailed: detailed, merchant: merchant, allCategories: allCategories, in: interval)
         let outliers = CategorySpendCalculator.outliers(in: transactions, now: todayClock.referenceDate)
         List {
             if charges.isEmpty {

@@ -5,6 +5,10 @@ import SwiftUI
 /// time, using Plaid's categories as imported, each row compared with the month before.
 /// Presentation only; the grouping is `CategorySpendCalculator`.
 struct CategoryBreakdownView: View {
+    /// The month to open on (an answer card's "Open"); nil opens on the current month. The chevrons
+    /// move from it, never past the current month.
+    var initialMonth: Date?
+
     @Query private var transactions: [SpendTransaction]
     @Environment(TodayClock.self) private var todayClock
 
@@ -46,7 +50,7 @@ struct CategoryBreakdownView: View {
                         .accessibilityIdentifier("categories.month")
                     Spacer()
                     Button { monthOffset += 1 } label: { Image(systemName: "chevron.right") }
-                        .disabled(monthOffset >= 0)
+                        .disabled(isShowingCurrentMonth)
                         .accessibilityLabel("Next month")
                 }
                 .buttonStyle(.borderless)
@@ -142,7 +146,15 @@ struct CategoryBreakdownView: View {
     }
 
     private var displayedMonth: Date {
-        calendar.date(byAdding: .month, value: monthOffset, to: todayClock.referenceDate) ?? todayClock.referenceDate
+        let reference = todayClock.referenceDate
+        let base = initialMonth ?? reference
+        let moved = calendar.date(byAdding: .month, value: monthOffset, to: base) ?? base
+        return min(moved, reference)
+    }
+
+    /// Whether the month shown is the current one, so there is nowhere later to go.
+    private var isShowingCurrentMonth: Bool {
+        calendar.isDate(displayedMonth, equalTo: todayClock.referenceDate, toGranularity: .month)
     }
 
     private func footer(for summary: CategorySpendCalculator.Month) -> String {
