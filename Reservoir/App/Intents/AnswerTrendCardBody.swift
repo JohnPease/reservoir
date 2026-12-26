@@ -10,7 +10,11 @@ struct TrendCardBody: View {
     @ScaledMetric(relativeTo: .title) private var midSize = 30.0
 
     private static let regularPlotHeight: CGFloat = 96
-    private static let amountHeight: CGFloat = 16
+    private static let amountTextHeight: CGFloat = 14
+    private static let columnSpacing: CGFloat = 2
+    /// Room above the tallest bar: the figure and the stack's two gaps. Any less and a bar with a figure
+    /// is pushed below the baseline, out of scale with its neighbours.
+    private static let amountHeight = amountTextHeight + 2 * columnSpacing
     private static let maximumBarWidth: CGFloat = 28
 
     var body: some View {
@@ -58,7 +62,7 @@ struct TrendCardBody: View {
     private func amount(_ bar: AnswerVisual.Trend.Bar, index: Int) -> some View {
         if trend.showsAmount(at: index, isCompact: isCompact) {
             Color.clear
-                .frame(height: Self.amountHeight - 2)
+                .frame(height: Self.amountTextHeight)
                 .overlay(alignment: edge(index)) {
                     Text(bar.amountText)
                         .font(.footnote)
@@ -88,7 +92,7 @@ struct TrendCardBody: View {
     private func column(index: Int, bar: AnswerVisual.Trend.Bar) -> some View {
         let barSpace = plotHeight - Self.amountHeight
         return VStack(spacing: 0) {
-            VStack(spacing: 2) {
+            VStack(spacing: Self.columnSpacing) {
                 if pinsAmounts {
                     amount(bar, index: index)
                 }
