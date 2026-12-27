@@ -3,7 +3,8 @@ import Foundation
 import Observation
 
 /// Drives the debug harness: one free-text question, or the whole fixture catalog, through the
-/// same `LiveSpendingAnswerService.run` path Siri uses. Runs on the phone's real data.
+/// same `LiveSpendingAnswerService.run` path Siri uses. Runs on the phone's real data. Only here are
+/// the schema and instructions measured in tokens; Siri's own path never counts them.
 @available(iOS 27.0, *)
 @MainActor
 @Observable
@@ -26,6 +27,7 @@ final class AskHarnessModel {
 
     static let reportFileName = HarnessSet.catalog.reportFileName
     static let heldOutReportFileName = HarnessSet.heldOut.reportFileName
+    static let reviewedReportFileName = HarnessSet.reviewed.reportFileName
     /// How many phrases the current or last run has.
     private(set) var runCount = AskHarnessFixtures.all.count
 
@@ -45,7 +47,7 @@ final class AskHarnessModel {
         guard !isRunning, !question.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         isRunning = true
         defer { isRunning = false }
-        trace = await service.run(question)
+        trace = await service.run(question, countsTokens: true)
     }
 
     /// Runs every fixture in order; results appear as they finish.
@@ -59,7 +61,7 @@ final class AskHarnessModel {
         reportURL = nil
         reportError = nil
         for fixture in fixtures {
-            let trace = await service.run(fixture.phrase)
+            let trace = await service.run(fixture.phrase, countsTokens: true)
             outcomes.append(outcome(for: fixture, trace: trace))
             progress += 1
         }
@@ -74,6 +76,12 @@ final class AskHarnessModel {
     /// Runs the second held-out set, with its own report file.
     func runHeldOut2() async {
         await runCatalog(HarnessSet.heldOut2.fixtures, set: .heldOut2)
+    }
+
+    /// Runs the questions the code review found answered wrongly, with their own report file. Its
+    /// score is not part of the go/no-go numbers: the other sets never asked these.
+    func runReviewed() async {
+        await runCatalog(HarnessSet.reviewed.fixtures, set: .reviewed)
     }
 
     /// Writes the catalog results to `Documents/ask-harness-results.json` (atomic overwrite).
@@ -113,7 +121,10 @@ final class AskHarnessModel {
             inputTokens: trace.inputTokens, outputTokens: trace.outputTokens, schemaTokens: trace.schemaTokens,
             instructionTokens: trace.instructionTokens,
             endToEndDifferences: trace.validation.map {
-                HarnessScoring.endToEndDifferences(expected: fixture.expected, validation: $0, now: now(), calendar: calendar)
+                HarnessScoring.endToEndDifferences(
+                    expected: fixture.expected, validation: $0, rejection: fixture.endToEndRejection,
+                    acceptsNameNotFound: fixture.acceptsNameNotFound, now: now(), calendar: calendar
+                )
             }
         )
     }

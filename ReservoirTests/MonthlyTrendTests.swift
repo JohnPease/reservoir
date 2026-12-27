@@ -24,7 +24,7 @@ final class MonthlyTrendTests: XCTestCase {
     }
 
     private func refine(_ raw: RawQuery, _ question: String, fromDate: Bool = false) -> RawQuery {
-        G.refine(raw, question: question, periodFromDate: fromDate)
+        G.refine(raw, question: question, periodFromDate: fromDate, now: SpendingTestSupport.now, calendar: SpendingTestSupport.utc)
     }
 
     func test_theRunSixFormBecomesAMonthByMonthBreakdown() {
@@ -149,10 +149,12 @@ final class MonthlyTrendTests: XCTestCase {
         XCTAssertNil(PeriodResolver.previousEquivalent(of: period, now: Support.now, calendar: Support.utc))
     }
 
-    func test_theModelNeverSeesTheRangeKind() {
-        XCTAssertFalse(RawQuery.PeriodKind.modelValues.contains("lastNMonths"))
-        XCTAssertEqual(Set(RawQuery.PeriodKind.modelValues), Set(RawQuery.PeriodKind.rawValues).subtracting(["lastNMonths"]))
-        XCTAssertEqual(RawQuery.PeriodKind.modelValues.count, RawQuery.PeriodKind.rawValues.count - 1)
+    func test_theModelNeverSeesTheKindsOnlySwiftReads() {
+        let swiftOnly: Set<String> = ["lastNMonths", "wholeYear", "sinceDay", "sinceWeekday", "weekOfDay"]
+        XCTAssertEqual(Set(RawQuery.PeriodKind.swiftOnly.map(\.rawValue)), swiftOnly)
+        for kind in swiftOnly { XCTAssertFalse(RawQuery.PeriodKind.modelValues.contains(kind), kind) }
+        XCTAssertEqual(Set(RawQuery.PeriodKind.modelValues), Set(RawQuery.PeriodKind.rawValues).subtracting(swiftOnly))
+        XCTAssertEqual(RawQuery.PeriodKind.modelValues.count, RawQuery.PeriodKind.rawValues.count - swiftOnly.count)
     }
 
     func test_periodWordsForTheRange() throws {
@@ -184,7 +186,7 @@ final class MonthlyTrendTests: XCTestCase {
     }
 
     private func execute(_ raw: RawQuery, in dataset: SpendingDataset) throws -> (request: QueryRequest, result: QueryResult) {
-        guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else { throw XCTSkip("rejected \(raw)") }
+        guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else { throw UnexpectedShape("rejected \(raw)") }
         return (request, SpendingQueryExecutor.execute(request, in: dataset))
     }
 
@@ -193,7 +195,7 @@ final class MonthlyTrendTests: XCTestCase {
     }
 
     private func trend(_ raw: RawQuery? = nil, in dataset: SpendingDataset) throws -> MonthlyTrend {
-        guard case .monthlyTrend(let trend) = try execute(raw ?? trendQuestion, in: dataset).result else { throw XCTSkip("not a trend") }
+        guard case .monthlyTrend(let trend) = try execute(raw ?? trendQuestion, in: dataset).result else { throw UnexpectedShape("not a trend") }
         return trend
     }
 
@@ -387,7 +389,7 @@ final class MonthlyTrendTests: XCTestCase {
     // MARK: Card
 
     private func visual(_ dataset: SpendingDataset, _ raw: RawQuery? = nil) throws -> AnswerVisual.Trend {
-        guard case .trend(let trend)? = try answer(raw, in: dataset).card.visual else { throw XCTSkip("no trend card") }
+        guard case .trend(let trend)? = try answer(raw, in: dataset).card.visual else { throw UnexpectedShape("no trend card") }
         return trend
     }
 

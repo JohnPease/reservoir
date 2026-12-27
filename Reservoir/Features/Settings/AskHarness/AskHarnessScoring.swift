@@ -3,7 +3,8 @@ import Foundation
 
 /// What a catalog phrasing should produce, written before the model is run. Only the fields set
 /// here are compared; a nil field means "don't care". Periods are compared by the dates they
-/// resolve to (so `monthsAgo 0` equals `thisMonth`), and name fields list every spelling accepted.
+/// resolve to (so `monthsAgo 0` equals `thisMonth`; a `wholeYear` with no year is this year), and
+/// name fields list every spelling accepted.
 struct RawQueryExpectation: Equatable {
     var intent: RawQuery.Intent?
     var metric: RawQuery.Metric?
@@ -15,6 +16,10 @@ struct RawQueryExpectation: Equatable {
     var accountText: [String]?
     var fixedVariable: RawQuery.FixedVariable?
     var approximateAmount: Double?
+    var minAmount: Double?
+    var maxAmount: Double?
+    /// The year of the period, when the question states one.
+    var year: Int?
     var pendingOnly: Bool?
     var manualOnly: Bool?
     var sort: RawQuery.Sort?
@@ -95,6 +100,9 @@ enum HarnessScoring {
         checkNames("accountText", expected.accountText, produced.accountText)
         check("fixedVariable", expected.fixedVariable, produced.fixedVariable)
         check("approximateAmount", expected.approximateAmount, produced.approximateAmount)
+        check("minAmount", expected.minAmount, produced.minAmount)
+        check("maxAmount", expected.maxAmount, produced.maxAmount)
+        check("year", expected.year, produced.period?.year)
         check("pendingOnly", expected.pendingOnly, produced.pendingOnly)
         check("manualOnly", expected.manualOnly, produced.manualOnly)
         check("sort", expected.sort, produced.sort)
@@ -105,20 +113,29 @@ enum HarnessScoring {
     /// The fields where what the validator made of the form differs from what `expected` sets
     /// (names compared by the kind they resolved to, so a category word the model put in the
     /// merchant field still counts). Field names only, so nothing from the store leaks into a report.
+    ///
+    /// A fixture that expects a refusal (`rejection`) passes only when the question is refused that
+    /// way; one that `acceptsNameNotFound` also passes when the store has no such name. Any other
+    /// refusal fails, except the unsupported-question refusal of a fixture that expects `.unsupported`.
     static func endToEndDifferences(
-        expected: RawQueryExpectation, validation: QueryValidation, now: Date, calendar: Calendar
+        expected: RawQueryExpectation, validation: QueryValidation, rejection: QueryRejection.Kind? = nil,
+        acceptsNameNotFound: Bool = false, now: Date, calendar: Calendar
     ) -> [String] {
         guard case .valid(let request) = validation else {
-            if case .rejected(.unsupportedQuestion) = validation, expected.intent == .unsupported { return [] }
+            guard case .rejected(let actual) = validation else { return ["rejected"] }
+            if let rejection { return actual.kind == rejection ? [] : ["rejected"] }
+            if acceptsNameNotFound, actual.kind == .nameNotFound { return [] }
+            if actual == .unsupportedQuestion, expected.intent == .unsupported { return [] }
             return ["rejected"]
         }
+        if rejection != nil { return ["notRejected"] }
         var found: [String] = []
         func check<T: Equatable>(_ field: String, _ want: T?, _ got: T) {
             if let want, want != got { found.append(field) }
         }
         func checkPeriod(_ field: String, _ want: RawQuery.Period?, _ got: ResolvedPeriod?) {
             guard let want else { return }
-            if case .success(let resolved) = PeriodResolver.resolve(want, now: now, calendar: calendar),
+            if case .success(let resolved) = PeriodResolver.resolve(thisYear(want, now: now, calendar: calendar), now: now, calendar: calendar),
                let got, resolved.period.start == got.start, resolved.period.end == got.end { return }
             found.append(field)
         }
@@ -126,22 +143,23 @@ enum HarnessScoring {
             guard let accepted else { return }
             if !accepted.contains(where: { word in resolved.contains { namesAgree(word, $0) } }) { found.append(field) }
         }
+        func checkAmount(_ field: String, _ want: Double?, _ got: Decimal?) {
+            guard let want else { return }
+            if got.map({ abs(NSDecimalNumber(decimal: $0).doubleValue - want) < 0.005 }) != true { found.append(field) }
+        }
         check("intent", expected.intent, request.intent)
-        // The budget answer reads only the budget (`SpendingQueryExecutor` returns it without looking
-        // at the period, names or filters), so nothing else the model set can change it.
-        if expected.intent == .budget { return found }
         check("metric", expected.metric, request.metric)
         checkPeriod("period", expected.period, request.period)
         checkPeriod("comparePeriod", expected.comparePeriod, request.comparePeriod)
+        check("year", expected.year, calendar.component(.year, from: request.period.start))
         check("groupBy", expected.groupBy, request.groupBy)
         checkNames("merchantText", expected.merchantText, request.filters.merchants)
         checkNames("categoryText", expected.categoryText, request.filters.categories.map(\.name))
         checkNames("accountText", expected.accountText, request.filters.accountNames)
         check("fixedVariable", expected.fixedVariable, request.filters.fixedVariable)
-        if let want = expected.approximateAmount,
-           request.filters.approximateAmount.map({ abs(NSDecimalNumber(decimal: $0).doubleValue - want) < 0.005 }) != true {
-            found.append("approximateAmount")
-        }
+        checkAmount("approximateAmount", expected.approximateAmount, request.filters.approximateAmount)
+        checkAmount("minAmount", expected.minAmount, request.filters.minAmount)
+        checkAmount("maxAmount", expected.maxAmount, request.filters.maxAmount)
         check("pendingOnly", expected.pendingOnly, request.filters.pendingOnly)
         check("manualOnly", expected.manualOnly, request.filters.manualOnly)
         check("sort", expected.sort, request.sort)
@@ -149,20 +167,30 @@ enum HarnessScoring {
         return found
     }
 
+    /// An expected `wholeYear` with no year is this year, as of `now`.
+    private static func thisYear(_ period: RawQuery.Period, now: Date, calendar: Calendar) -> RawQuery.Period {
+        guard period.kind == .wholeYear, period.year == nil else { return period }
+        var named = period
+        named.year = calendar.component(.year, from: now)
+        return named
+    }
+
     /// Two periods agree when they resolve to the same dates today, whatever words named them.
     static func periodsAgree(_ want: RawQuery.Period, _ got: RawQuery.Period?, now: Date, calendar: Calendar) -> Bool {
         guard let got else { return false }
         if want == got { return true }
-        guard case .success(let a) = PeriodResolver.resolve(want, now: now, calendar: calendar),
+        guard case .success(let a) = PeriodResolver.resolve(thisYear(want, now: now, calendar: calendar), now: now, calendar: calendar),
               case .success(let b) = PeriodResolver.resolve(got, now: now, calendar: calendar)
         else { return false }
         return a.period.start == b.period.start && a.period.end == b.period.end
     }
 
-    /// Same name once case and punctuation are ignored, or one contains the other.
+    /// Same name once case and punctuation are ignored, or one contains the other, or they are the same
+    /// name spoken and written ("seven eleven" and "7-Eleven").
     static func namesAgree(_ lhs: String, _ rhs: String) -> Bool {
         let a = NameMatcher.normalized(lhs), b = NameMatcher.normalized(rhs)
-        return !a.isEmpty && !b.isEmpty && (a == b || a.contains(b) || b.contains(a))
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        return a == b || a.contains(b) || b.contains(a) || NameMatcher.respelled(a) == NameMatcher.respelled(b)
     }
 
     /// Whether a fixture belongs to the must-be-100% group: budget questions and those about this

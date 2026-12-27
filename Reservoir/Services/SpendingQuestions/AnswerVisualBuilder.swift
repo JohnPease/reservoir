@@ -44,16 +44,10 @@ enum AnswerVisualBuilder {
         } else if !filters.accountNames.isEmpty {
             parts.append(AnswerTemplates.namedList(filters.accountNames))
         }
-        if let kind = filters.fixedVariable { parts.append(kind == .fixed ? "Fixed spending" : "Variable spending") }
+        if let kind = filters.fixedVariable { parts.append(kind == .fixed ? "Fixed bills" : "Variable spending") }
         if filters.pendingOnly { parts.append("Pending") }
         if filters.manualOnly { parts.append("Added by hand") }
-        if let amount = filters.approximateAmount { parts.append("About " + AnswerTemplates.whole(amount)) }
-        switch (filters.minAmount, filters.maxAmount) {
-        case let (low?, high?): parts.append("\(AnswerTemplates.whole(low)) to \(AnswerTemplates.whole(high))")
-        case let (low?, nil): parts.append("Over " + AnswerTemplates.whole(low))
-        case let (nil, high?): parts.append("Under " + AnswerTemplates.whole(high))
-        case (nil, nil): break
-        }
+        parts += AnswerTemplates.amountPhrases(filters).map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
@@ -91,15 +85,14 @@ enum AnswerVisualBuilder {
         let inProgress = request.period.isInProgress
         let compared = inProgress ? prior.toDate : prior.total
         let scale = max(total.amount, prior.total)
-        let difference = total.amount - compared
         let against = inProgress
             ? BudgetSummaryCalculator.monthDay(prior.lastComparedDay, calendar: dataset.calendar)
             : phrase.monthName(prior.start)
         let left: String
-        if BudgetSummaryCalculator.wholeDollars(abs(difference)) == 0 {
-            left = "Same as " + against
+        if let difference = WholeDifference.between(total.amount, compared) {
+            left = "\(AnswerTemplates.whole(difference.amount)) \(difference.isUp ? "more" : "less") than " + against
         } else {
-            left = "\(AnswerTemplates.whole(abs(difference))) \(difference < 0 ? "less" : "more") than " + against
+            left = "About the same as " + against
         }
         let trackWidth = AnswerVisual.fraction(prior.total, of: scale)
         let tick: Double? = inProgress
@@ -122,8 +115,8 @@ enum AnswerVisualBuilder {
         let sub: String
         if let first = trend.firstComplete, let last = trend.lastComplete {
             // From the rounded months, so the headline agrees with the two figures the answer speaks.
-            let difference = BudgetSummaryCalculator.wholeDollars(last.amount) - BudgetSummaryCalculator.wholeDollars(first.amount)
-            headline = difference == 0 ? "No change" : "\(difference > 0 ? "Up" : "Down") \(AnswerTemplates.whole(abs(difference)))"
+            let difference = WholeDifference.between(last.amount, first.amount)
+            headline = difference.map { "\($0.isUp ? "Up" : "Down") \(AnswerTemplates.whole($0.amount))" } ?? "No change"
             sub = "\(phrase.monthName(first.start)) to \(phrase.monthName(last.start)). \(AnswerTemplates.whole(trend.total)) in \(trend.months.count) months"
         } else {
             headline = AnswerTemplates.whole(trend.total)
@@ -150,31 +143,30 @@ enum AnswerVisualBuilder {
     private static func comparisonCard(
         _ comparison: PeriodComparison, _ request: QueryRequest, _ dataset: SpendingDataset, _ phrase: PeriodPhrase, _ scope: String?
     ) -> AnswerVisual.Comparison {
-        let calendar = dataset.calendar
-        let prior = PeriodResolver.previousEquivalent(of: request.period, now: dataset.now, calendar: calendar)
-        let priorStart = prior?.start ?? request.comparePeriod?.start ?? request.period.start
-        let difference = comparison.total - comparison.previousTotal
-        let isSame = BudgetSummaryCalculator.wholeDollars(abs(difference)) == 0
-        let headline = isSame ? "The same" : "\(AnswerTemplates.whole(abs(difference))) \(difference < 0 ? "less" : "more")"
+        let prior = request.comparePeriod
+        let priorStart = prior?.start ?? request.period.start
+        let difference = WholeDifference.between(comparison.total, comparison.previousTotal)
+        let headline = difference.map { "\(AnswerTemplates.whole($0.amount)) \($0.isUp ? "more" : "less")" } ?? "About the same"
 
         var percent: String?
-        if !isSame, comparison.previousTotal > 0 {
-            var value = abs(difference) / comparison.previousTotal * 100
+        let exactDifference = comparison.total - comparison.previousTotal
+        if difference != nil, comparison.previousTotal > 0 {
+            var value = abs(exactDifference) / comparison.previousTotal * 100
             var rounded = Decimal()
             NSDecimalRound(&rounded, &value, 0, .plain)
-            if rounded != 0 { percent = "\(difference < 0 ? "down" : "up") \(NSDecimalNumber(decimal: rounded).intValue)%" }
+            if rounded != 0 { percent = "\(exactDifference < 0 ? "down" : "up") \(NSDecimalNumber(decimal: rounded).intValue)%" }
         }
 
         let scale = max(comparison.total, comparison.previousTotal)
         var movers: [AnswerVisual.Comparison.Mover] = []
         if request.filters.merchants.isEmpty, request.filters.categories.count != 1 {
-            let top = Array(comparison.movers.prefix(AnswerVisual.Comparison.maximumMovers))
-            let largest = top.map { abs($0.change) }.max() ?? 0
-            movers = top.map {
+            let top = Array(comparison.changes.prefix(AnswerVisual.Comparison.maximumMovers))
+            let largest = top.map(\.difference.amount).max() ?? 0
+            movers = top.map { mover, difference in
                 .init(
-                    name: $0.name,
-                    changeText: ($0.change > 0 ? "+" : "\u{2212}") + AnswerTemplates.whole(abs($0.change)),
-                    fraction: AnswerVisual.fraction(abs($0.change), of: largest), isUp: $0.change > 0
+                    name: mover.name,
+                    changeText: (difference.isUp ? "+" : "\u{2212}") + AnswerTemplates.whole(difference.amount),
+                    fraction: AnswerVisual.fraction(difference.amount, of: largest), isUp: difference.isUp
                 )
             }
         }
@@ -273,7 +265,7 @@ enum AnswerVisualBuilder {
     private static func purchasesPeriod(_ period: ResolvedPeriod, _ phrase: PeriodPhrase) -> String {
         let title = phrase.cardTitle(period)
         switch period.kind {
-        case .today, .yesterday, .weekdayAgo, .thisWeek, .lastWeek, .lastNDays, .lastNMonths:
+        case .today, .yesterday, .weekdayAgo, .thisWeek, .lastWeek, .lastNDays, .lastNMonths, .wholeYear, .sinceDay, .sinceWeekday, .weekOfDay:
             return title.prefix(1).lowercased() + title.dropFirst()
         case .thisMonth, .sinceMonthStart, .monthsAgo, .namedMonth, .namedDay:
             return title

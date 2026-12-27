@@ -41,7 +41,9 @@ enum SpendingQueryExecutor {
     }
 
     private static func breakdown(_ request: QueryRequest, _ dataset: SpendingDataset) -> QueryResult {
-        if request.groupBy == [.month], request.metric == .sum, request.period.kind == .lastNMonths {
+        // A breakdown sums; a count, average or smallest is never quietly run as a sum.
+        guard request.metric == .sum else { return .notYetSupported(.breakdown) }
+        if request.groupBy == [.month], isMonthRange(request.period, dataset.calendar) {
             return monthlyTrend(request, dataset)
         }
         guard request.groupBy.count == 1, let dimension = request.groupBy.first,
@@ -71,15 +73,26 @@ enum SpendingQueryExecutor {
         ))
     }
 
+    /// Whether `period` is whole months a month-by-month answer can show: the months just gone, a
+    /// calendar year, or everything since the 1st of a month.
+    static func isMonthRange(_ period: ResolvedPeriod, _ calendar: Calendar) -> Bool {
+        switch period.kind {
+        case .lastNMonths, .wholeYear: true
+        case .sinceDay: calendar.component(.day, from: period.start) == 1
+        default: false
+        }
+    }
+
     /// Spending in each calendar month of the period, from `CategorySpendCalculator.month` over the
-    /// filtered rows. Months that ended before the data starts are left out; the month it starts in
-    /// stays, marked incomplete unless the data reaches its first day.
+    /// filtered rows. Months that ended before the data starts are left out, and so are months still
+    /// to come in a year in progress; the month the data starts in stays, marked incomplete unless
+    /// the data reaches its first day.
     private static func monthlyTrend(_ request: QueryRequest, _ dataset: SpendingDataset) -> QueryResult {
         let calendar = dataset.calendar
         let entries = rows(matching: request.filters, dataset).map(\.entry)
         var months: [MonthlyTrend.Month] = []
         var cursor = request.period.start
-        while cursor < request.period.end, let interval = calendar.dateInterval(of: .month, for: cursor) {
+        while cursor < request.period.end, cursor <= dataset.now, let interval = calendar.dateInterval(of: .month, for: cursor) {
             defer { cursor = calendar.date(byAdding: .month, value: 1, to: interval.start) ?? request.period.end }
             guard let earliest = dataset.earliestDate, interval.end > earliest else { continue }
             let month = CategorySpendCalculator.month(containing: interval.start, entries: entries, now: dataset.now, calendar: calendar)
@@ -87,7 +100,7 @@ enum SpendingQueryExecutor {
                 start: interval.start,
                 amount: month.total,
                 count: month.rows.reduce(0) { $0 + $1.count },
-                isComplete: interval.end <= dataset.now && earliest <= interval.start,
+                isComplete: interval.end <= dataset.now && dataset.startsAfter(interval.start) == nil,
                 isInProgress: interval.start <= dataset.now && dataset.now < interval.end
             ))
         }
@@ -99,7 +112,7 @@ enum SpendingQueryExecutor {
     /// Month against the month before by category, via the same calculator as the category screen.
     private static func compare(_ request: QueryRequest, _ dataset: SpendingDataset) -> QueryResult {
         let calendar = dataset.calendar
-        guard request.groupBy == [.category],
+        guard request.metric == .sum, request.groupBy == [.category],
               isWholeMonth(request.period, calendar),
               let compare = request.comparePeriod,
               isMonthBefore(compare, request.period, calendar)
@@ -247,7 +260,7 @@ enum SpendingQueryExecutor {
         let calendar = dataset.calendar
         guard isWholeMonth(period, calendar),
               let prior = PeriodResolver.previousEquivalent(of: period, now: dataset.now, calendar: calendar),
-              let earliest = dataset.earliestDate, earliest <= prior.start,
+              dataset.earliestDate != nil, dataset.startsAfter(prior.start) == nil,
               let lastDay = calendar.date(byAdding: .day, value: -1, to: prior.end)
         else { return nil }
         let entries = rows(matching: filters, dataset).map(\.entry)

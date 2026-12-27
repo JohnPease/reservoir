@@ -20,7 +20,7 @@ final class AnswerFollowUpTests: XCTestCase {
         let dataset = dataset ?? data
         guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else {
             XCTFail("rejected: \(raw)")
-            throw XCTSkip("rejected")
+            throw UnexpectedShape("rejected")
         }
         return AnswerTemplates.answer(for: SpendingQueryExecutor.execute(request, in: dataset), request: request, dataset: dataset)
     }

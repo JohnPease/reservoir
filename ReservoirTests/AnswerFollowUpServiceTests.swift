@@ -14,7 +14,7 @@ final class AnswerFollowUpServiceTests: XCTestCase {
     private typealias Support = SpendingTestSupport
 
     override func setUpWithError() throws {
-        guard #available(iOS 27.0, *) else { throw XCTSkip("needs the iOS 27 FoundationModels API") }
+        guard #available(iOS 27.0, *) else { throw UnexpectedShape("needs the iOS 27 FoundationModels API") }
     }
 
     private var dataset: SpendingDataset {
@@ -25,7 +25,7 @@ final class AnswerFollowUpServiceTests: XCTestCase {
     }
 
     private func request(_ raw: RawQuery, in dataset: SpendingDataset) throws -> QueryRequest {
-        guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else { throw XCTSkip("rejected") }
+        guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else { throw UnexpectedShape("rejected") }
         return request
     }
 

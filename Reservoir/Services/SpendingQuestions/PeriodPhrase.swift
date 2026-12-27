@@ -1,12 +1,14 @@
 import Foundation
 
 /// How a resolved period is said aloud and titled on a card. The answer always states the dates
-/// it used, because the model, not the user, picked which occurrence of "Saturday" or "October".
+/// it used, because Swift, not the user, picked which occurrence of "Saturday" or "October". The
+/// year is said whenever it is not this year, in speech and on the card alike.
 struct PeriodPhrase {
     let calendar: Calendar
     let now: Date
 
-    /// Fits after a verb: "so far this month", "in November", "last Saturday, December 20".
+    /// Fits after a verb: "so far this month", "in November", "last Saturday, December 20", "in 2025",
+    /// "since December 3", "in the week of December 6".
     func inline(_ period: ResolvedPeriod) -> String {
         switch period.kind {
         case .thisMonth, .sinceMonthStart:
@@ -30,6 +32,14 @@ struct PeriodPhrase {
         case .lastNMonths:
             let day = BudgetSummaryCalculator.formatted(period.start, "MMMM d", calendar: calendar)
             return "since " + (isThisYear(period.start) ? day : day + ", " + BudgetSummaryCalculator.formatted(period.start, "yyyy", calendar: calendar))
+        case .wholeYear:
+            return (period.isInProgress ? "so far in " : "in ") + yearName(period.start)
+        case .sinceDay:
+            return "since " + monthDay(period.start)
+        case .sinceWeekday:
+            return "since " + dayName(period.start)
+        case .weekOfDay:
+            return "in the week of " + monthDay(period.start)
         }
     }
 
@@ -62,6 +72,14 @@ struct PeriodPhrase {
             return "Last \(dayCount(period)) days"
         case .lastNMonths:
             return "Last \(monthCount(period)) months"
+        case .wholeYear:
+            return isThisYear(period.start) ? "This year so far" : yearName(period.start)
+        case .sinceDay:
+            return "Since " + monthDay(period.start)
+        case .sinceWeekday:
+            return "Since " + dayName(period.start)
+        case .weekOfDay:
+            return "Week of " + monthDay(period.start)
         }
     }
 
@@ -92,6 +110,14 @@ struct PeriodPhrase {
             name = "the previous \(dayCount(period)) days"
         case .lastNMonths:
             name = "the previous \(monthCount(period)) months"
+        case .wholeYear:
+            name = isThisYear(period.start) ? "this year" : yearName(period.start)
+        case .sinceDay:
+            name = "since " + monthDay(period.start)
+        case .sinceWeekday:
+            name = "since " + dayName(period.start)
+        case .weekOfDay:
+            name = "the week of " + monthDay(period.start)
         }
         return period.isSameDaysSlice ? "the same days of " + name : name
     }
@@ -105,6 +131,17 @@ struct PeriodPhrase {
     func monthName(_ date: Date, includingYear: Bool) -> String {
         let name = BudgetSummaryCalculator.formatted(date, "MMMM", calendar: calendar)
         return includingYear ? name + " " + BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar) : name
+    }
+
+    /// "2025".
+    func yearName(_ date: Date) -> String {
+        BudgetSummaryCalculator.formatted(date, "yyyy", calendar: calendar)
+    }
+
+    /// "December 3", with the year when it is not this year: "October 1, 2025".
+    func monthDay(_ date: Date) -> String {
+        let name = BudgetSummaryCalculator.formatted(date, "MMMM d", calendar: calendar)
+        return isThisYear(date) ? name : name + ", " + yearName(date)
     }
 
     /// Whether `date` falls in the year of `now`.

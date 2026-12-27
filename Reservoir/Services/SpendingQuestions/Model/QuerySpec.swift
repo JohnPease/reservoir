@@ -65,26 +65,27 @@ struct QuerySpec {
 @available(iOS 27.0, *)
 extension QuerySpec {
     /// The form as plain values, checked against the question it answers; see `grounded`.
-    func raw(question: String, calendar: Calendar = .current) -> RawQuery {
-        grounded(question: question, calendar: calendar).raw
+    func raw(question: String, now: Date, calendar: Calendar) -> RawQuery {
+        grounded(question: question, now: now, calendar: calendar).raw
     }
 
     /// The form as plain values, with every filter tied to the question's words. A word outside the
     /// allowed list (the guides should prevent this) falls back to the safest meaning rather than
     /// failing: `unsupported` for the intent, no value elsewhere. Dropped as ungrounded: `false`
-    /// flags, pending or manual without their words, fixed/variable without bills or everyday, amounts
-    /// in a question with no digit, sort and limit outside a list, and names the question does not
-    /// contain. An explicit date in the question replaces the period (`periodFromDate`), and
-    /// `QuestionGrounding.refine` settles the shape the question's words decide.
-    func grounded(question: String, calendar: Calendar = .current) -> (raw: RawQuery, periodFromDate: Bool) {
+    /// flags, pending or manual without their words, fixed/variable without bills or everyday, and
+    /// names the question does not say. An explicit date in the question replaces the period
+    /// (`periodFromDate`). `QuestionGrounding.refine` then settles what the words decide: the
+    /// period (a year, "since", "last year"), the amounts (the model's are replaced by the ones the
+    /// words state), the measure, the shape, the names left in a slot, and what cannot be answered.
+    /// `now` and `calendar` are the dataset's clock, never `Date()`.
+    func grounded(question: String, now: Date, calendar: Calendar) -> (raw: RawQuery, periodFromDate: Bool) {
         let intent = RawQuery.Intent(rawValue: intent) ?? .unsupported
-        let hasNumber = QuestionGrounding.mentionsNumber(question)
         let groups = (groupBy ?? []).compactMap(RawQuery.Dimension.init(rawValue:))
         var period = period?.raw
         var periodFromDate = false
         if let day = QuestionGrounding.explicitDay(in: question, calendar: calendar),
-           !(period?.kind == .namedDay && period?.month == day.month && period?.day == day.day) {
-            period = RawQuery.Period(.namedDay, month: day.month, day: day.day)
+           !(period?.kind == .namedDay && period?.month == day.month && period?.day == day.day && period?.year == day.year) {
+            period = RawQuery.Period(.namedDay, month: day.month, day: day.day, year: day.year)
             periodFromDate = true
         }
         let raw = RawQuery(
@@ -98,15 +99,16 @@ extension QuerySpec {
             accountText: Self.name(accountText, in: question),
             fixedVariable: QuestionGrounding.mentionsFixedVariable(question)
                 ? fixedVariable.flatMap(RawQuery.FixedVariable.init(rawValue:)) : nil,
-            approximateAmount: hasNumber ? approximateAmount : nil,
-            minAmount: hasNumber ? minAmount : nil,
-            maxAmount: hasNumber ? maxAmount : nil,
+            approximateAmount: approximateAmount,
+            minAmount: minAmount,
+            maxAmount: maxAmount,
             pendingOnly: pendingOnly == true && QuestionGrounding.mentionsPending(question) ? true : nil,
             manualOnly: manualOnly == true && QuestionGrounding.mentionsManual(question) ? true : nil,
             limit: intent == .transactions ? limit : nil,
             sort: intent == .transactions ? sort.flatMap(RawQuery.Sort.init(rawValue:)) : nil
         )
-        return (QuestionGrounding.refine(raw, question: question, periodFromDate: periodFromDate), periodFromDate)
+        let refined = QuestionGrounding.refine(raw, question: question, periodFromDate: periodFromDate, now: now, calendar: calendar)
+        return (refined, periodFromDate)
     }
 
     /// Words the model writes instead of leaving a name field absent.
@@ -119,28 +121,15 @@ extension QuerySpec {
         return trimmed
     }
 
-    /// `name(_:)`, and nil when the question does not contain it.
+    /// `name(_:)`, and nil when the question does not say it.
     static func name(_ text: String?, in question: String) -> String? {
         guard let cleaned = name(text), mentions(question, cleaned) else { return nil }
         return cleaned
     }
 
-    /// Whether every word of `name` is in `question`, ignoring case, apostrophes and punctuation.
-    /// Words also match when one starts the other ("restaurant" and "restaurants", "eat" and
-    /// "eating") or share five letters ("groceries" and "grocery").
+    /// Whether `name` is said in `question`; see `QuestionNames.mentions`.
     static func mentions(_ question: String, _ name: String) -> Bool {
-        let words = NameMatcher.normalized(question).split(separator: " ").map(String.init)
-        let wanted = NameMatcher.normalized(name).split(separator: " ").map(String.init)
-        guard !wanted.isEmpty else { return false }
-        return wanted.allSatisfy { target in words.contains { wordsAgree($0, target) } }
-    }
-
-    private static func wordsAgree(_ a: String, _ b: String) -> Bool {
-        if a == b { return true }
-        let shortest = min(a.count, b.count)
-        guard shortest >= 3 else { return false }
-        let shared = zip(a, b).prefix { $0 == $1 }.count
-        return shared >= min(shortest, 5)
+        QuestionNames.mentions(question, name)
     }
 }
 

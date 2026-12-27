@@ -8,7 +8,7 @@ final class SpendingQueryExecutorTests: XCTestCase {
     private func run(_ raw: RawQuery, in dataset: SpendingDataset = Support.dataset()) throws -> QueryResult {
         guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else {
             XCTFail("rejected: \(raw)")
-            throw XCTSkip("rejected")
+            throw UnexpectedShape("rejected")
         }
         return SpendingQueryExecutor.execute(request, in: dataset)
     }
@@ -16,7 +16,7 @@ final class SpendingQueryExecutorTests: XCTestCase {
     private func total(_ raw: RawQuery, in dataset: SpendingDataset = Support.dataset(), line: UInt = #line) throws -> TotalResult {
         guard case .total(let result) = try run(raw, in: dataset) else {
             XCTFail("expected a total", line: line)
-            throw XCTSkip("not a total")
+            throw UnexpectedShape("not a total")
         }
         return result
     }
@@ -24,7 +24,7 @@ final class SpendingQueryExecutorTests: XCTestCase {
     private func breakdown(_ raw: RawQuery, in dataset: SpendingDataset = Support.dataset(), line: UInt = #line) throws -> BreakdownResult {
         guard case .breakdown(let result) = try run(raw, in: dataset) else {
             XCTFail("expected a breakdown", line: line)
-            throw XCTSkip("not a breakdown")
+            throw UnexpectedShape("not a breakdown")
         }
         return result
     }
@@ -32,7 +32,7 @@ final class SpendingQueryExecutorTests: XCTestCase {
     private func comparison(_ raw: RawQuery, in dataset: SpendingDataset = Support.dataset(), line: UInt = #line) throws -> PeriodComparison {
         guard case .comparison(let result) = try run(raw, in: dataset) else {
             XCTFail("expected a comparison", line: line)
-            throw XCTSkip("not a comparison")
+            throw UnexpectedShape("not a comparison")
         }
         return result
     }
@@ -40,7 +40,7 @@ final class SpendingQueryExecutorTests: XCTestCase {
     private func transactions(_ raw: RawQuery, in dataset: SpendingDataset = Support.dataset(), line: UInt = #line) throws -> TransactionsResult {
         guard case .transactions(let result) = try run(raw, in: dataset) else {
             XCTFail("expected transactions", line: line)
-            throw XCTSkip("not transactions")
+            throw UnexpectedShape("not transactions")
         }
         return result
     }

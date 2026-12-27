@@ -8,9 +8,9 @@ final class PeriodPhraseTests: XCTestCase {
     private let phrase = PeriodPhrase(calendar: Support.utc, now: Support.now)
 
     private func resolved(_ period: P, now: Date = Support.now) throws -> ResolvedPeriod {
-        let dataset = Support.dataset(now: now)
+        let dataset = Support.dataset(Support.sampleRows + [Support.row(1, 5, 1, "Old", year: 2025)], now: now)
         guard case .valid(let request) = QueryValidator.validate(RawQuery(intent: .total, period: period), in: dataset) else {
-            throw XCTSkip("rejected")
+            throw UnexpectedShape("rejected")
         }
         return request.period
     }
@@ -71,7 +71,7 @@ final class PeriodPhraseTests: XCTestCase {
             let dataset = Support.dataset()
             guard case .valid(let request) = QueryValidator.validate(RawQuery(intent: .compare, period: period), in: dataset),
                   let compare = request.comparePeriod
-            else { throw XCTSkip("rejected") }
+            else { throw UnexpectedShape("rejected") }
             return compare
         }
         XCTAssertEqual(phrase.comparisonName(try compared(P(.thisMonth))), "the same days of November")

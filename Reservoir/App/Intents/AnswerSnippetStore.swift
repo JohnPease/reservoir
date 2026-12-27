@@ -14,6 +14,12 @@ final class AnswerSnippetStore: Sendable {
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
+    /// The clock the card buttons judge an answer's age by: a test sets its own.
+    let now: @Sendable () -> Date
+
+    init(now: @escaping @Sendable () -> Date = { .now }) {
+        self.now = now
+    }
 
     /// Stores `answer` under a new random id and returns it.
     func add(_ answer: SpendingAnswer) -> String {

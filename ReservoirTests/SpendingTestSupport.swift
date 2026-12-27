@@ -1,6 +1,13 @@
 import Foundation
 @testable import Reservoir
 
+/// Thrown when a result is not the shape a test needs (a rejection where a request was expected, a
+/// total where a trend was). It fails the test: a wrong shape is never a skip, which would pass quietly.
+struct UnexpectedShape: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
 /// Synthetic data and a fixed clock shared by the spending-question tests. All amounts, names and
 /// dates are invented.
 enum SpendingTestSupport {

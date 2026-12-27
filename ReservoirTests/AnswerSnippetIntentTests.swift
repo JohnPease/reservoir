@@ -1,5 +1,6 @@
 import AppIntents
 import XCTest
+import os
 @testable import Reservoir
 
 @available(iOS 27.0, *)
@@ -36,14 +37,14 @@ final class AnswerSnippetIntentTests: XCTestCase {
         guard case .valid(let request) = QueryValidator.validate(RawQuery(intent: .total), in: dataset) else { fatalError("rejected") }
         return SpendingAnswer(
             spoken: spoken, card: AnswerCard(title: spoken),
-            context: AnswerContext(request: request, offers: offers, route: route)
+            context: AnswerContext(request: request, offers: offers, route: route, answeredAt: dataset.now)
         )
     }
 
     // MARK: Store
 
     func test_theStoreKeepsTheNewestTenAndForgetsTheRest() {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let ids = (0..<12).map { store.add(answer("answer \($0)")) }
         XCTAssertEqual(Set(ids).count, 12, "ids are unique")
         XCTAssertEqual(store.count, AnswerSnippetStore.capacity)
@@ -55,7 +56,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     }
 
     func test_anUnknownIdFindsNothingAndCannotBeReplaced() {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         XCTAssertNil(store.answer(for: "nope"))
         XCTAssertFalse(store.replace(answer("x"), for: "nope"))
         XCTAssertEqual(store.count, 0)
@@ -63,7 +64,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     }
 
     func test_replacingKeepsTheIdAndItsPlaceInLine() {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let first = store.add(answer("one"))
         let second = store.add(answer("two"))
         XCTAssertTrue(store.replace(answer("one again"), for: first))
@@ -73,7 +74,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     }
 
     func test_theStoreIsSafeToUseFromManyTasks() async {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         await withTaskGroup(of: Void.self) { group in
             for index in 0..<200 {
                 group.addTask {
@@ -91,7 +92,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     func test_askingStoresTheAnswerAndKeepsTheValueAndDialog() async throws {
         let reply = answer("You spent $5.")
         let answerer = RecordingAnswerer(followUpReply: reply)
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         var intent = AskReservoirIntent()
         intent.answerer = SpendingAnswererHolder(answerer)
         intent.store = store
@@ -109,7 +110,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     // MARK: The snippet
 
     func test_theSnippetShowsTheStoredCardAndItsButtons() {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let offers = [AnswerCardSamples.byCategory, AnswerCardSamples.versus]
         let id = store.add(answer("hello", offers: offers))
         let content = AnswerSnippetIntent.content(for: id, in: store)
@@ -118,7 +119,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     }
 
     func test_anUnknownIdShowsTheExpiredCardWithOnlyOpen() async throws {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let content = AnswerSnippetIntent.content(for: "gone", in: store)
         XCTAssertEqual(content.card.title, "This answer has expired. Ask again.")
         XCTAssertEqual(content.actions.offers, [])
@@ -129,7 +130,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     }
 
     func test_runningTheSnippetTwiceChangesNothing() async throws {
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let id = store.add(answer("same"))
         var intent = AnswerSnippetIntent(answerID: id)
         intent.store = store
@@ -143,7 +144,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
 
     func test_aFollowUpReplacesTheStoredAnswerWithoutAskingTheModel() async throws {
         let answerer = RecordingAnswerer(followUpReply: answer("by category"))
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let id = store.add(answer("first"))
         var intent = ShowFollowUpIntent(answerID: id, followUp: "byCategory")
         intent.store = store
@@ -156,7 +157,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
 
     func test_anUnknownIdOrFollowUpDoesNothingAndDoesNotThrow() async throws {
         let answerer = RecordingAnswerer(followUpReply: answer("never"))
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let id = store.add(answer("first"))
         var unknownID = ShowFollowUpIntent(answerID: "gone", followUp: "byCategory")
         unknownID.store = store
@@ -172,7 +173,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
 
     func test_aFixedLineHasNoRequestSoAFollowUpDoesNothing() async throws {
         let answerer = RecordingAnswerer(followUpReply: answer("never"))
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let id = store.add(AnswerTemplates.storeUnavailable)
         var intent = ShowFollowUpIntent(answerID: id, followUp: "byCategory")
         intent.store = store
@@ -181,12 +182,100 @@ final class AnswerSnippetIntentTests: XCTestCase {
         XCTAssertEqual(answerer.calls, [])
     }
 
+    // MARK: A day later
+
+    private func clockAndStore(_ start: Date) -> (set: @Sendable (Date) -> Void, store: AnswerSnippetStore) {
+        let current = OSAllocatedUnfairLock(initialState: start)
+        return ({ date in current.withLock { $0 = date } }, AnswerSnippetStore(now: { current.withLock { $0 } }))
+    }
+
+    private func answered(at date: Date) -> SpendingAnswer {
+        var stored = answer("made")
+        stored.context?.answeredAt = date
+        return stored
+    }
+
+    func test_theContextKnowsWhenTheCalendarDayHasChanged() {
+        let context = AnswerContext(
+            request: answer("x").context!.request, offers: [], route: .today, answeredAt: Support.date(2026, 12, 15, hour: 9)
+        )
+        XCTAssertFalse(context.isExpired(now: Support.date(2026, 12, 15, hour: 23), calendar: Support.utc))
+        XCTAssertFalse(context.isExpired(now: Support.date(2026, 12, 15, hour: 0), calendar: Support.utc), "earlier the same day")
+        XCTAssertTrue(context.isExpired(now: Support.date(2026, 12, 16, hour: 0), calendar: Support.utc), "midnight")
+        let lateNight = AnswerContext(request: context.request, offers: [], route: .today, answeredAt: Support.date(2026, 12, 15, hour: 23))
+        XCTAssertTrue(lateNight.isExpired(now: Support.date(2026, 12, 16, hour: 0), calendar: Support.utc), "an hour across midnight")
+        let newYear = AnswerContext(request: context.request, offers: [], route: .today, answeredAt: Support.date(2026, 12, 31, hour: 23))
+        XCTAssertTrue(newYear.isExpired(now: Support.date(2027, 1, 1, hour: 1), calendar: Support.utc), "a month and year change")
+        let monthEnd = AnswerContext(request: context.request, offers: [], route: .today, answeredAt: Support.date(2026, 11, 30, hour: 12))
+        XCTAssertTrue(monthEnd.isExpired(now: Support.date(2026, 12, 1, hour: 12), calendar: Support.utc), "a month change")
+    }
+
+    func test_theCalendarDayIsTheUsersNotUTC() {
+        var losAngeles = Calendar(identifier: .gregorian)
+        losAngeles.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        // 22:30 and 23:30 on December 15 in Los Angeles are December 16 in UTC.
+        let made = Support.date(2026, 12, 16, hour: 6) .addingTimeInterval(1800)
+        let later = made.addingTimeInterval(3600)
+        let context = AnswerContext(request: answer("x").context!.request, offers: [], route: .today, answeredAt: made)
+        XCTAssertFalse(context.isExpired(now: later, calendar: losAngeles))
+        XCTAssertFalse(context.isExpired(now: later, calendar: Support.utc), "6:30 and 7:30 UTC are one UTC day too")
+        let nearMidnightUTC = Support.date(2026, 12, 15, hour: 23).addingTimeInterval(1800)
+        let acrossUTC = AnswerContext(request: context.request, offers: [], route: .today, answeredAt: nearMidnightUTC)
+        XCTAssertTrue(acrossUTC.isExpired(now: nearMidnightUTC.addingTimeInterval(3600), calendar: Support.utc))
+        XCTAssertFalse(acrossUTC.isExpired(now: nearMidnightUTC.addingTimeInterval(3600), calendar: losAngeles), "still the same afternoon in Los Angeles")
+    }
+
+    func test_aCardShowsUntilMidnightAndThenExpires() {
+        let (setClock, store) = clockAndStore(Support.date(2026, 12, 15, hour: 9))
+        let id = store.add(answered(at: Support.date(2026, 12, 15, hour: 9)))
+        setClock(Support.date(2026, 12, 15, hour: 23))
+        XCTAssertEqual(AnswerSnippetIntent.content(for: id, in: store, calendar: Support.utc).card.title, "made")
+        setClock(Support.date(2026, 12, 16, hour: 0))
+        let expired = AnswerSnippetIntent.content(for: id, in: store, calendar: Support.utc)
+        XCTAssertEqual(expired.card.title, "This answer has expired. Ask again.")
+        XCTAssertEqual(expired.actions.offers, [])
+    }
+
+    func test_aButtonPressedTheNextDayShowsTheExpiredCardAndNeverAnswersForAnotherDay() async throws {
+        let answerer = RecordingAnswerer(followUpReply: answer("never"))
+        let (setClock, store) = clockAndStore(Support.date(2026, 12, 15, hour: 9))
+        let offers = [AnswerCardSamples.byCategory]
+        var first = answer("first", offers: offers)
+        first.context?.answeredAt = Support.date(2026, 12, 15, hour: 9)
+        let id = store.add(first)
+        var sameDay = ShowFollowUpIntent(answerID: id, followUp: "byCategory")
+        sameDay.store = store
+        sameDay.answerer = SpendingAnswererHolder(answerer)
+        setClock(Support.date(2026, 12, 15, hour: 22))
+        _ = try await sameDay.perform()
+        XCTAssertEqual(answerer.calls, ["followUp:byCategory"], "the same day it still works")
+
+        var again = answer("again", offers: offers)
+        again.context?.answeredAt = Support.date(2026, 12, 15, hour: 22)
+        let secondID = store.add(again)
+        var nextDay = ShowFollowUpIntent(answerID: secondID, followUp: "byCategory")
+        nextDay.store = store
+        nextDay.answerer = SpendingAnswererHolder(answerer)
+        setClock(Support.date(2026, 12, 16, hour: 8))
+        _ = try await nextDay.perform()
+        XCTAssertEqual(answerer.calls, ["followUp:byCategory"], "the model and the pipeline were not asked again")
+        XCTAssertEqual(store.answer(for: secondID), AnswerSnippetIntent.expiredAnswer)
+        XCTAssertEqual(AnswerSnippetIntent.content(for: secondID, in: store).card, AnswerSnippetIntent.expiredCard)
+    }
+
+    func test_theAnswerRecordsTheClockItWasMadeBy() {
+        let dataset = Support.dataset()
+        guard case .valid(let request) = QueryValidator.validate(RawQuery(intent: .total), in: dataset) else { return XCTFail() }
+        let made = AnswerTemplates.answer(for: SpendingQueryExecutor.execute(request, in: dataset), request: request, dataset: dataset)
+        XCTAssertEqual(made.context?.answeredAt, dataset.now)
+    }
+
     // MARK: Open
 
     func test_openHandsTheStoredRouteToTheLinkRouter() async throws {
         let router = DeepLinkRouter.shared
         _ = router.consume()
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         let route = AppRoute.charges(month: .init(year: 2026, month: 12), scope: .merchant("Market & Co"))
         let id = store.add(answer("x", route: route))
         var intent = OpenReservoirScreenIntent(answerID: id)
@@ -198,7 +287,7 @@ final class AnswerSnippetIntentTests: XCTestCase {
     func test_openForAnUnknownAnswerOrAFixedLineGoesToToday() async throws {
         let router = DeepLinkRouter.shared
         _ = router.consume()
-        let store = AnswerSnippetStore()
+        let store = AnswerSnippetStore(now: { Support.now })
         var unknown = OpenReservoirScreenIntent(answerID: "gone")
         unknown.store = store
         _ = try await unknown.perform()

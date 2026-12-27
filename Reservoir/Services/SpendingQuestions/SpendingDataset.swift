@@ -98,6 +98,15 @@ struct SpendingDataset: @unchecked Sendable {
         self.lastSync = lastSync
     }
 
+    /// The day the data starts when it begins after `date`, so `date` is not covered; nil when it
+    /// reaches back that far or there is no data. The one rule behind "the month before is not in the
+    /// data" for a comparison, a card's bar, a follow-up button and a trend's complete months: data
+    /// that starts at noon on the 1st does not cover that month's start.
+    func startsAfter(_ date: Date) -> Date? {
+        guard let earliestDate, earliestDate > date else { return nil }
+        return calendar.startOfDay(for: earliestDate)
+    }
+
     /// `accounts`, plus an account for each id a row names that the list lacks.
     var knownAccounts: [Account] {
         var byID: [String: Account] = [:]

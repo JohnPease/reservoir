@@ -246,13 +246,57 @@ final class AskHarnessScoringTests: XCTestCase {
         XCTAssertFalse(outcome.endToEndPassed)
     }
 
-    func test_aBudgetQuestionIsScoredOnIntentAloneEndToEnd() {
+    func test_aBudgetQuestionIsScoredLikeAnyOtherEndToEnd() {
         let expected = RawQueryExpectation(intent: .budget, period: P(.thisMonth), fixedVariable: nil, pendingOnly: false)
-        XCTAssertEqual(endToEnd(expected, RawQuery(
-            intent: .budget, period: P(.monthsAgo, monthsAgo: 3), merchantText: "Netflix", fixedVariable: .fixed, pendingOnly: true
-        )), [])
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .budget)), [])
         XCTAssertEqual(endToEnd(expected, RawQuery(intent: .total)), ["intent"])
         XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .total, fixedVariable: .fixed), RawQuery(intent: .budget)), ["intent", "fixedVariable"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(intent: .budget), RawQuery(intent: .budget, refusal: .budgetScope)), ["rejected"],
+                       "a budget refused for its scope is not an answer to the question")
+    }
+
+    func test_aFixtureThatExpectsARefusalPassesOnlyWhenRefusedThatWay() {
+        func score(_ raw: RawQuery, expects kind: QueryRejection.Kind?, orNameNotFound: Bool = false, intent: RawQuery.Intent = .budget) -> [String] {
+            HarnessScoring.endToEndDifferences(
+                expected: RawQueryExpectation(intent: intent), validation: validated(raw), rejection: kind,
+                acceptsNameNotFound: orNameNotFound, now: Support.now, calendar: Support.utc
+            )
+        }
+        XCTAssertEqual(score(RawQuery(intent: .budget, refusal: .budgetScope), expects: .budgetScope), [])
+        XCTAssertEqual(score(RawQuery(intent: .budget, refusal: .unsupportedPeriod), expects: .budgetScope), ["rejected"])
+        XCTAssertEqual(score(RawQuery(intent: .budget), expects: .budgetScope), ["notRejected"], "an answer where a refusal was expected fails")
+        XCTAssertEqual(score(RawQuery(intent: .budget, merchantText: "Netflix"), expects: .budgetScope), [], "a store named in a budget question is refused")
+        XCTAssertEqual(score(RawQuery(intent: .total, merchantText: "Zzyzx"), expects: .nameNotFound, intent: .total), [])
+        XCTAssertEqual(score(RawQuery(intent: .total, period: P(.namedMonth, month: 5)), expects: .beforeData, intent: .total), [])
+        XCTAssertEqual(score(RawQuery(intent: .total, merchantText: "Zzyzx"), expects: nil, intent: .total), ["rejected"])
+        XCTAssertEqual(score(RawQuery(intent: .total, merchantText: "Zzyzx"), expects: nil, orNameNotFound: true, intent: .total), [],
+                       "a name question may accept a name that the store lacks")
+        XCTAssertEqual(score(RawQuery(intent: .total, refusal: .unsupportedPeriod), expects: nil, orNameNotFound: true, intent: .total), ["rejected"])
+    }
+
+    func test_endToEndChecksAmountsAndTheYearOfAPeriod() {
+        let expected = RawQueryExpectation(intent: .transactions, minAmount: 500, maxAmount: 800, year: 2026)
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .transactions, minAmount: 500, maxAmount: 800)), [])
+        XCTAssertEqual(endToEnd(expected, RawQuery(intent: .transactions, minAmount: 400)), ["minAmount", "maxAmount"])
+        XCTAssertEqual(endToEnd(RawQueryExpectation(year: 2025), RawQuery(intent: .total)), ["year"])
+        let produced = RawQuery(intent: .total, period: P(.namedMonth, month: 10, year: 2025))
+        XCTAssertEqual(differences(RawQueryExpectation(year: 2025), produced), [])
+        XCTAssertEqual(differences(RawQueryExpectation(year: 2024), produced).map(\.field), ["year"])
+        XCTAssertEqual(differences(RawQueryExpectation(minAmount: 5, maxAmount: 6), RawQuery(intent: .total)).map(\.field), ["minAmount", "maxAmount"])
+    }
+
+    func test_aWholeYearWithNoYearMeansThisYear() {
+        let expected = RawQueryExpectation(period: P(.wholeYear))
+        let data = Support.dataset(Support.sampleRows + [Support.row(1, 5, 1, "Old", year: 2025)])
+        func score(_ year: Int) -> [String] {
+            HarnessScoring.endToEndDifferences(
+                expected: expected, validation: QueryValidator.validate(RawQuery(intent: .total, period: P(.wholeYear, year: year)), in: data),
+                now: Support.now, calendar: Support.utc
+            )
+        }
+        XCTAssertEqual(score(2026), [])
+        XCTAssertEqual(score(2025), ["period"])
+        XCTAssertTrue(HarnessScoring.periodsAgree(P(.wholeYear), P(.wholeYear, year: 2026), now: Support.now, calendar: Support.utc))
     }
 
     func test_heldOutPhrasesAreDisjointFromTheCatalogAndExpectSomething() {
@@ -279,6 +323,51 @@ final class AskHarnessScoringTests: XCTestCase {
         }
         XCTAssertEqual(HarnessSet.heldOut2.fixtures.count, 30)
         XCTAssertEqual(HarnessSet.heldOut2.reportFileName, "ask-harness-heldout2.json")
+    }
+
+    func test_theLastMonthBudgetAndDateRangeItemsAreAnnotatedAndNothingElseIsEdited() {
+        let budgetItems = (AskHarnessFixtures.all + AskHarnessFixtures.heldOut + AskHarnessFixtures.heldOut2).filter { $0.item == 28 }
+        XCTAssertEqual(budgetItems.map(\.phrase), [
+            "Did I hit my budget last month?", "Did I stay within my budget last month?", "Did I go over budget last month?",
+        ])
+        for fixture in budgetItems {
+            XCTAssertEqual(fixture.endToEndRejection, .budgetScope, fixture.phrase)
+            XCTAssertEqual(fixture.expected, RawQueryExpectation(intent: .budget), "the raw expectation is untouched: \(fixture.phrase)")
+        }
+        let range = try? XCTUnwrap(AskHarnessFixtures.all.first { $0.item == 49 })
+        XCTAssertEqual(range?.endToEndRejection, .unsupportedPeriod)
+        XCTAssertEqual(range?.expected, RawQueryExpectation(intent: .compare))
+        let annotated = (AskHarnessFixtures.all + AskHarnessFixtures.heldOut + AskHarnessFixtures.heldOut2).filter { $0.endToEndRejection != nil }
+        XCTAssertEqual(annotated.count, 4, "only those four are annotated")
+    }
+
+    func test_theReviewedSetIsItsOwnSetWithItsOwnFile() throws {
+        let reviewed = AskHarnessFixtures.reviewed
+        XCTAssertGreaterThanOrEqual(reviewed.count, 24)
+        XCTAssertLessThanOrEqual(reviewed.count, 30)
+        XCTAssertEqual(Set(reviewed.map(\.phrase)).count, reviewed.count)
+        let others = Set((AskHarnessFixtures.all + AskHarnessFixtures.heldOut + AskHarnessFixtures.heldOut2).map { $0.phrase.lowercased() })
+        for fixture in reviewed {
+            XCTAssertFalse(others.contains(fixture.phrase.lowercased()), fixture.phrase)
+            XCTAssertNotEqual(fixture.expected, RawQueryExpectation(), fixture.phrase)
+            for period in [fixture.expected.period, fixture.expected.comparePeriod].compactMap({ $0 }) {
+                if case .failure = PeriodResolver.resolve(
+                    period.kind == .wholeYear && period.year == nil ? P(.wholeYear, year: 2026) : period, now: Support.now, calendar: Support.utc
+                ) { XCTFail("period of \(fixture.phrase) does not resolve") }
+            }
+        }
+        XCTAssertEqual(HarnessSet.reviewed.fixtures, reviewed)
+        XCTAssertEqual(HarnessSet.reviewed.reportFileName, "ask-harness-reviewed.json")
+        let nameQuestions = reviewed.filter(\.acceptsNameNotFound)
+        XCTAssertGreaterThanOrEqual(nameQuestions.count, 3, "a name question may be refused by name when the store lacks it")
+        XCTAssertTrue(reviewed.contains { $0.endToEndRejection == .budgetScope })
+        XCTAssertTrue(reviewed.contains { $0.endToEndRejection == .unsupportedPeriod })
+        XCTAssertTrue(reviewed.contains { $0.endToEndRejection == .nameNotFound })
+        let phrases = reviewed.map { $0.phrase.lowercased() }
+        for needle in ["2025", "since", "week of", "this year", "120 days", "before", "between", "budget", "$500", "fifty dollars", "$20 charges",
+                       "average", "most often", "seven eleven", "uber eats", "zzyzx"] {
+            XCTAssertTrue(phrases.contains { $0.contains(needle) }, "the reviewed set should ask about \(needle)")
+        }
     }
 
     func test_eachSetHasItsOwnFixturesAndFile() {

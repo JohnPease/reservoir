@@ -9,7 +9,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     private func request(_ raw: RawQuery, in dataset: SpendingDataset) throws -> QueryRequest {
         guard case .valid(let request) = QueryValidator.validate(raw, in: dataset) else {
             XCTFail("rejected: \(raw)")
-            throw XCTSkip("rejected")
+            throw UnexpectedShape("rejected")
         }
         return request
     }
@@ -24,7 +24,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     }
 
     private func total(_ raw: RawQuery, in dataset: SpendingDataset) throws -> AnswerVisual.Total {
-        guard case .total(let total) = try visual(raw, in: dataset) else { throw XCTSkip("not a total visual") }
+        guard case .total(let total) = try visual(raw, in: dataset) else { throw UnexpectedShape("not a total visual") }
         return total
     }
 
@@ -55,7 +55,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
 
     func test_theBarsPriorFigureIsTheComparisonAnswersPreviousTotal() throws {
         let request = try request(RawQuery(intent: .compare, period: P(.thisMonth), groupBy: [.category]), in: months)
-        guard case .comparison(let comparison) = SpendingQueryExecutor.execute(request, in: months) else { throw XCTSkip("not a comparison") }
+        guard case .comparison(let comparison) = SpendingQueryExecutor.execute(request, in: months) else { throw UnexpectedShape("not a comparison") }
         let prior = try XCTUnwrap(SpendingQueryExecutor.priorMonth(of: request.period, filters: request.filters, in: months))
         XCTAssertEqual(prior.toDate, comparison.previousTotal)
         XCTAssertEqual(prior.total, 2100)
@@ -73,10 +73,15 @@ final class AnswerVisualBuilderTests: XCTestCase {
         XCTAssertEqual(bar.leftText, "$500 more than Nov 15")
     }
 
-    func test_equalToLastMonthSaysSame() throws {
+    func test_equalToLastMonthSaysAboutTheSame() throws {
         let data = Support.dataset([Support.row(9, 15, 1, "Seed"), Support.row(11, 3, 400, "A"), Support.row(12, 3, 400, "A")])
         let bar = try XCTUnwrap(total(RawQuery(intent: .total, period: P(.thisMonth)), in: data).bar)
-        XCTAssertEqual(bar.leftText, "Same as Nov 15")
+        XCTAssertEqual(bar.leftText, "About the same as Nov 15")
+        // $400.20 and $400.40 are both said as "$400": never "$0 more".
+        let close = Support.dataset([
+            Support.row(9, 15, 1, "Seed"), Support.row(11, 3, Decimal(string: "400.20")!, "A"), Support.row(12, 3, Decimal(string: "400.40")!, "A"),
+        ])
+        XCTAssertEqual(try XCTUnwrap(total(RawQuery(intent: .total, period: P(.thisMonth)), in: close).bar).leftText, "About the same as Nov 15")
     }
 
     func test_aCompletedMonthComparesWithTheWholeMonthBefore() throws {
@@ -137,7 +142,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
         XCTAssertEqual(card.bar?.leftText, "$400 less than Feb 28")
         XCTAssertEqual(card.bar?.rightText, "Feb $500")
         let compare = try answer(RawQuery(intent: .compare, period: P(.thisMonth), groupBy: [.category]), in: data)
-        guard case .comparison(let comparison)? = compare.card.visual else { throw XCTSkip("no comparison visual") }
+        guard case .comparison(let comparison)? = compare.card.visual else { throw UnexpectedShape("no comparison visual") }
         XCTAssertEqual(comparison.title, "March 1\u{2013}30 vs February 1\u{2013}28")
     }
 
@@ -153,7 +158,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
         XCTAssertEqual(card.bar?.leftText, "$150 less than Dec 20")
         XCTAssertEqual(card.bar?.rightText, "Dec $400")
         let compare = try answer(RawQuery(intent: .compare, period: P(.thisMonth), groupBy: [.category]), in: data)
-        guard case .comparison(let comparison)? = compare.card.visual else { throw XCTSkip("no comparison visual") }
+        guard case .comparison(let comparison)? = compare.card.visual else { throw UnexpectedShape("no comparison visual") }
         XCTAssertEqual(comparison.title, "January 1\u{2013}20 vs December 1\u{2013}20, 2026")
         XCTAssertEqual(comparison.previous.name, "December 2026")
     }
@@ -191,14 +196,14 @@ final class AnswerVisualBuilderTests: XCTestCase {
         XCTAssertEqual(scope(ResolvedFilters(categories: [.init(name: "Food and drink", primary: "FOOD_AND_DRINK", detailed: nil)])), "Food and drink")
         XCTAssertEqual(scope(ResolvedFilters(accountNames: ["Chase Freedom"])), "Chase Freedom")
         XCTAssertEqual(scope(ResolvedFilters(accountNames: ["a", "b"], accountInstitution: "Chase")), "2 Chase accounts")
-        XCTAssertEqual(scope(ResolvedFilters(fixedVariable: .fixed)), "Fixed spending")
+        XCTAssertEqual(scope(ResolvedFilters(fixedVariable: .fixed)), "Fixed bills")
         XCTAssertEqual(scope(ResolvedFilters(fixedVariable: .variable)), "Variable spending")
         XCTAssertEqual(scope(ResolvedFilters(pendingOnly: true)), "Pending")
         XCTAssertEqual(scope(ResolvedFilters(manualOnly: true)), "Added by hand")
         XCTAssertEqual(scope(ResolvedFilters(approximateAmount: 50)), "About $50")
         XCTAssertEqual(scope(ResolvedFilters(minAmount: 50)), "Over $50")
         XCTAssertEqual(scope(ResolvedFilters(maxAmount: 50)), "Under $50")
-        XCTAssertEqual(scope(ResolvedFilters(minAmount: 20, maxAmount: 50)), "$20 to $50")
+        XCTAssertEqual(scope(ResolvedFilters(minAmount: 20, maxAmount: 50)), "Between $20 and $50")
         XCTAssertEqual(
             scope(ResolvedFilters(merchants: ["Whole Foods"], minAmount: 5, pendingOnly: true)), "Whole Foods, Pending, Over $5"
         )
@@ -215,7 +220,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     // MARK: Breakdown
 
     private func breakdown(_ raw: RawQuery, in dataset: SpendingDataset) throws -> AnswerVisual.Breakdown {
-        guard case .breakdown(let breakdown) = try visual(raw, in: dataset) else { throw XCTSkip("not a breakdown visual") }
+        guard case .breakdown(let breakdown) = try visual(raw, in: dataset) else { throw UnexpectedShape("not a breakdown visual") }
         return breakdown
     }
 
@@ -308,7 +313,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     // MARK: Comparison
 
     private func comparison(_ raw: RawQuery, in dataset: SpendingDataset) throws -> AnswerVisual.Comparison {
-        guard case .comparison(let comparison) = try visual(raw, in: dataset) else { throw XCTSkip("not a comparison visual") }
+        guard case .comparison(let comparison) = try visual(raw, in: dataset) else { throw UnexpectedShape("not a comparison visual") }
         return comparison
     }
 
@@ -367,7 +372,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     func test_comparisonHeadlineAndPercentEdges() throws {
         let same = Support.dataset([Support.row(9, 15, 1, "Seed"), Support.row(11, 3, 100, "A"), Support.row(12, 3, 100, "A")])
         let card = try comparison(RawQuery(intent: .compare, period: P(.thisMonth), groupBy: [.category]), in: same)
-        XCTAssertEqual(card.headline, "The same")
+        XCTAssertEqual(card.headline, "About the same")
         XCTAssertNil(card.percent)
         let tiny = Support.dataset([Support.row(9, 15, 1, "Seed"), Support.row(11, 3, 100000, "A"), Support.row(12, 3, 100001, "A")])
         XCTAssertNil(try comparison(RawQuery(intent: .compare, period: P(.thisMonth), groupBy: [.category]), in: tiny).percent)
@@ -399,7 +404,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
             spentTowardBudget: 2184, droplet: droplet
         )
         let data = Support.dataset(budget: facts)
-        guard case .budget(let card) = try visual(RawQuery(intent: .budget), in: data) else { throw XCTSkip("not a budget visual") }
+        guard case .budget(let card) = try visual(RawQuery(intent: .budget), in: data) else { throw UnexpectedShape("not a budget visual") }
         return card
     }
 
@@ -475,7 +480,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     // MARK: Purchases
 
     private func purchases(_ raw: RawQuery, in dataset: SpendingDataset) throws -> AnswerVisual.Purchases {
-        guard case .purchases(let purchases) = try visual(raw, in: dataset) else { throw XCTSkip("not a purchases visual") }
+        guard case .purchases(let purchases) = try visual(raw, in: dataset) else { throw UnexpectedShape("not a purchases visual") }
         return purchases
     }
 
@@ -547,7 +552,7 @@ final class AnswerVisualBuilderTests: XCTestCase {
     func test_cardTitleSaysTheMonthSoFarOnlyForTheMonthInProgress() throws {
         let phrase = PeriodPhrase(calendar: Support.utc, now: Support.now)
         func period(_ raw: P) throws -> ResolvedPeriod {
-            guard case .success(let resolved) = PeriodResolver.resolve(raw, now: Support.now, calendar: Support.utc) else { throw XCTSkip("unresolved") }
+            guard case .success(let resolved) = PeriodResolver.resolve(raw, now: Support.now, calendar: Support.utc) else { throw UnexpectedShape("unresolved") }
             return resolved.period
         }
         XCTAssertEqual(phrase.cardTitle(try period(P(.thisMonth))), "December so far")

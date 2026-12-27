@@ -111,8 +111,18 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         _ = takeWarmSession(keeping: true)
     }
 
-    /// Runs one question and returns every stage, for the debug harness.
-    func run(_ question: String) async -> SpendingAnswerTrace {
+    /// What the work under the deadline hands back: the data, and what the model said about the question.
+    private struct Prepared: Sendable {
+        var dataset: SpendingDataset?
+        var response: LanguageModelSession.Response<QuerySpec>?
+        var buildTime: Duration
+    }
+
+    /// Runs one question and returns every stage, for the debug harness. Reading the store and asking
+    /// the model both run under the deadline, so a slow store cannot hold Siri past it. `countsTokens`
+    /// measures the form and the instructions in tokens, which only the harness wants: counting on
+    /// Siri's path would only add time.
+    func run(_ question: String, countsTokens: Bool = false) async -> SpendingAnswerTrace {
         let clock = ContinuousClock()
         let started = clock.now
         var trace = SpendingAnswerTrace(answer: AnswerTemplates.storeUnavailable)
@@ -124,38 +134,42 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         }
 
         let session = takeWarmSession(keeping: false)
-        let buildStart = clock.now
-        let dataset = await datasetProvider()
-        trace.timings.datasetBuild = clock.now - buildStart
-        guard let dataset else {
-            SpendingQueryLog.logger.error("store unavailable")
-            return .fixed(AnswerTemplates.storeUnavailable, failure: "storeUnavailable", timings: trace.timings)
-        }
-
-        let modelStart = clock.now
-        let spec: QuerySpec
+        let prepared: Prepared
         do {
-            let response = try await withDeadline(deadline) { [session] in
-                try await session.respond(
+            prepared = try await withDeadline(deadline) { [session, datasetProvider] in
+                let buildStart = ContinuousClock.now
+                let dataset = await datasetProvider()
+                let buildTime = ContinuousClock.now - buildStart
+                guard dataset != nil else { return Prepared(dataset: nil, response: nil, buildTime: buildTime) }
+                let response = try await session.respond(
                     to: question, generating: QuerySpec.self,
                     options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: Self.maximumResponseTokens)
                 )
+                return Prepared(dataset: dataset, response: response, buildTime: buildTime)
             }
-            spec = response.content
-            trace.inputTokens = response.usage.input.totalTokenCount
-            trace.outputTokens = response.usage.output.totalTokenCount
         } catch {
-            trace.timings.model = clock.now - modelStart
+            trace.timings.model = clock.now - started
             trace.timings.total = clock.now - started
             let (failure, name) = Self.classify(error)
             SpendingQueryLog.logger.error("model failed case=\(name, privacy: .public)")
             return .fixed(AnswerTemplates.modelFailure(failure), failure: name, timings: trace.timings)
         }
-        trace.timings.model = clock.now - modelStart
-        trace.schemaTokens = await schemaTokens(model)
-        trace.instructionTokens = await instructionTokens(model)
+        trace.timings.datasetBuild = prepared.buildTime
+        guard let dataset = prepared.dataset, let response = prepared.response else {
+            SpendingQueryLog.logger.error("store unavailable")
+            trace.timings.total = clock.now - started
+            return .fixed(AnswerTemplates.storeUnavailable, failure: "storeUnavailable", timings: trace.timings)
+        }
+        trace.timings.model = clock.now - started - prepared.buildTime
+        let spec = response.content
+        trace.inputTokens = response.usage.input.totalTokenCount
+        trace.outputTokens = response.usage.output.totalTokenCount
+        if countsTokens {
+            trace.schemaTokens = await schemaTokens(model)
+            trace.instructionTokens = await instructionTokens(model)
+        }
 
-        let (raw, periodFromDate) = spec.grounded(question: question, calendar: .current)
+        let (raw, periodFromDate) = spec.grounded(question: question, now: dataset.now, calendar: dataset.calendar)
         trace.periodFromDate = periodFromDate
         trace.raw = raw
         let validation = QueryValidator.validate(raw, in: dataset)
@@ -164,7 +178,7 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         let executeStart = clock.now
         switch validation {
         case .rejected(let rejection):
-            trace.answer = AnswerTemplates.rejection(rejection)
+            trace.answer = AnswerTemplates.rejection(rejection, calendar: dataset.calendar)
         case .valid(let request):
             let result = SpendingQueryExecutor.execute(request, in: dataset)
             trace.result = result

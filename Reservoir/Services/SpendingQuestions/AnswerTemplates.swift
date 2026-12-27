@@ -25,8 +25,10 @@ enum AnswerTemplates {
         SpendingAnswer(spoken: text, card: AnswerCard(title: cardTitle))
     }
 
-    static func rejection(_ rejection: QueryRejection) -> SpendingAnswer {
-        switch rejection {
+    /// The line for a refused question. `calendar` words the dates a refusal carries.
+    static func rejection(_ rejection: QueryRejection, calendar: Calendar = .autoupdatingCurrent) -> SpendingAnswer {
+        func day(_ date: Date) -> String { BudgetSummaryCalculator.formatted(date, "MMMM d, yyyy", calendar: calendar) }
+        return switch rejection {
         case .unsupportedQuestion:
             fixed("I can only answer questions about your spending and your budget.")
         case .futurePeriod:
@@ -39,6 +41,18 @@ enum AnswerTemplates {
             case .category: fixed("I couldn't find a category called \(text) in your spending.")
             case .account: fixed("I couldn't find an account called \(text).")
             }
+        case .unsupportedPeriod:
+            fixed("I can't look at that stretch of time yet. Try a day, a month, a year, or since a date.")
+        case .beforeData(let date):
+            fixed("I only have spending from \(day(date)), so I can't answer for then.")
+        case .comparisonBeforeData(let date):
+            fixed("I only have spending from \(day(date)), so I can't make that comparison.")
+        case .beforeWindow(let date):
+            fixed("I can only look back as far as \(BudgetSummaryCalculator.formatted(date, "MMMM yyyy", calendar: calendar)).")
+        case .budgetScope:
+            fixed("I can only tell you about this month's overall budget.")
+        case .unclearAmount:
+            fixed("I'm not sure which amount you mean. Try something like \"over 50 dollars\".")
         }
     }
 
@@ -200,23 +214,22 @@ enum AnswerTemplates {
         let other = request.comparePeriod.map(phrase.comparisonName) ?? "the month before"
         let otherName = comparison.comparesPartialMonth && request.comparePeriod?.isSameDaysSlice != true
             ? "the same days of \(other)" : other
-        let difference = comparison.total - comparison.previousTotal
         let versus: String
-        if difference == 0 {
-            versus = "the same as \(otherName)"
+        if let difference = WholeDifference.between(comparison.total, comparison.previousTotal) {
+            versus = "\(whole(difference.amount)) \(difference.isUp ? "more" : "less") than \(otherName)"
         } else {
-            versus = "\(whole(abs(difference))) \(difference > 0 ? "more" : "less") than \(otherName)"
+            versus = "about the same as \(otherName)"
         }
         var spoken = "\(phrase.leading(request.period)) you spent \(whole(comparison.total)) in total\(filter), \(versus)"
-        let movers = comparison.movers.prefix(maximumSpokenItems).map { mover -> String in
-            let direction = mover.change > 0 ? "up" : "down"
+        let changes = comparison.changes
+        let movers = changes.prefix(maximumSpokenItems).map { mover, difference -> String in
             let driver = mover.topMerchant.map { " (mostly \($0))" } ?? ""
-            return "\(mover.name) \(direction) \(whole(abs(mover.change)))\(driver)"
+            return "\(mover.name) \(difference.isUp ? "up" : "down") \(whole(difference.amount))\(driver)"
         }
         if !movers.isEmpty { spoken += ", with \(list(movers))" }
         spoken += "."
-        let rows = comparison.movers.map { mover in
-            AnswerCard.Row(label: mover.name, amountText: "\(whole(mover.amount)) (\(signed(mover.change)))")
+        let rows = changes.map { mover, difference in
+            AnswerCard.Row(label: mover.name, amountText: "\(whole(mover.amount)) (\(difference.isUp ? "+" : "-")\(whole(difference.amount)))")
         }
         return SpendingAnswer(spoken: spoken, card: AnswerCard(
             title: "\(phrase.title(request.period)) vs \(otherName)", rows: rows,
@@ -273,7 +286,8 @@ enum AnswerTemplates {
 
     // MARK: - Pieces
 
-    /// " at Whole Foods", " on Food and drink", " on your Chase Freedom", " on your 2 Chase accounts": the names that matched.
+    /// " at Whole Foods", " on Food and drink", " on your Chase Freedom", " on your 2 Chase accounts", " over $500",
+    /// " of about $84": what the answer was narrowed to, from the names that matched and the amounts.
     static func filterPhrase(_ filters: ResolvedFilters) -> String {
         var parts: [String] = []
         if !filters.merchants.isEmpty { parts.append("at " + namedList(filters.merchants)) }
@@ -283,10 +297,30 @@ enum AnswerTemplates {
         } else if !filters.accountNames.isEmpty {
             parts.append("on your " + namedList(filters.accountNames))
         }
-        if let kind = filters.fixedVariable { parts.append("on \(kind.rawValue) spending") }
+        if let kind = filters.fixedVariable { parts.append(kind == .fixed ? "on fixed bills" : "on variable spending") }
         if filters.pendingOnly { parts.append("that is pending") }
         if filters.manualOnly { parts.append("that you added by hand") }
+        parts += amountPhrases(filters).map { $0.hasPrefix("about") ? "of " + $0 : $0 }
         return parts.isEmpty ? "" : " " + parts.joined(separator: " ")
+    }
+
+    /// The amount filters as words: "over $500", "under $50", "between $50 and $100", "about $84". The
+    /// one source for the spoken answer and the card's scope line, which capitalises them.
+    static func amountPhrases(_ filters: ResolvedFilters) -> [String] {
+        var phrases: [String] = []
+        switch (filters.minAmount, filters.maxAmount) {
+        case let (low?, high?): phrases.append("between \(amountText(low)) and \(amountText(high))")
+        case let (low?, nil): phrases.append("over \(amountText(low))")
+        case let (nil, high?): phrases.append("under \(amountText(high))")
+        case (nil, nil): break
+        }
+        if let about = filters.approximateAmount { phrases.append("about \(amountText(about))") }
+        return phrases
+    }
+
+    /// An amount the question stated, as stated: "$500", "$84.50".
+    private static func amountText(_ amount: Decimal) -> String {
+        amount == BudgetSummaryCalculator.wholeDollars(amount) ? whole(amount) : exact(amount)
     }
 
     /// At most two names, then a count of the rest.
@@ -296,8 +330,12 @@ enum AnswerTemplates {
         return "\(unique[0]), \(unique[1]) and \(unique.count - 2) more"
     }
 
-    /// One sentence about the most telling adjustment, if any.
+    /// One sentence about the most telling adjustment, if any. A name that was widened comes first:
+    /// it changes who the answer is about.
     static func clampNote(_ clamps: [Clamp], calendar: Calendar) -> String? {
+        for clamp in clamps {
+            if case .nameBroadened(let asked, let used) = clamp { return "I didn't find \(asked), so this is for \(used)." }
+        }
         for clamp in clamps {
             switch clamp {
             case .startedAtEarliestData(let date):
@@ -308,7 +346,7 @@ enum AnswerTemplates {
                 return "I assumed you meant this month."
             case .numberLimited:
                 return "I kept that within the range I can look at."
-            case .amountRangeSwapped, .limitChanged, .groupByDropped, .groupByDefaulted, .nameKindSwapped:
+            case .amountRangeSwapped, .limitChanged, .groupByDropped, .groupByDefaulted, .nameKindSwapped, .nameBroadened:
                 continue
             }
         }
@@ -341,7 +379,27 @@ enum AnswerTemplates {
         amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
     }
 
-    private static func signed(_ amount: Decimal) -> String {
-        (amount >= 0 ? "+" : "-") + whole(abs(amount))
+}
+
+/// How much more or less one figure is than another, as the two whole-dollar figures shown say it: the
+/// difference of the rounded figures, so "$99 more" is what a listener gets from "$1,758" and "$1,659".
+/// nil when the rounded figures are equal, which is "about the same", never "$0 more".
+struct WholeDifference: Equatable, Sendable {
+    /// Whole dollars, above zero.
+    var amount: Decimal
+    var isUp: Bool
+
+    static func between(_ current: Decimal, _ previous: Decimal) -> WholeDifference? {
+        let change = BudgetSummaryCalculator.wholeDollars(current) - BudgetSummaryCalculator.wholeDollars(previous)
+        return change == 0 ? nil : WholeDifference(amount: abs(change), isUp: change > 0)
+    }
+}
+
+extension PeriodComparison {
+    /// The movers whose whole-dollar change is not zero, each with that change, biggest first.
+    var changes: [(mover: Mover, difference: WholeDifference)] {
+        movers.compactMap { mover in
+            WholeDifference.between(mover.amount, mover.previousAmount).map { (mover, $0) }
+        }
     }
 }

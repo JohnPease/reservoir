@@ -14,8 +14,12 @@ struct AnswerSnippetIntent: SnippetIntent {
     static var supportedModes: IntentModes { .background }
     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
-    /// What the card shows when its answer is gone.
+    /// What the card shows when its answer is gone, or the calendar day has changed since it was made:
+    /// what it says ("so far this month", "yesterday") and what a button would run no longer hold.
     static let expiredCard = AnswerCard(title: "This answer has expired. Ask again.")
+
+    /// The stored answer replaced by the expired card, with no buttons but "Open".
+    static let expiredAnswer = SpendingAnswer(spoken: expiredCard.title, card: expiredCard)
 
     @Parameter(title: "Answer")
     var answerID: String
@@ -28,9 +32,13 @@ struct AnswerSnippetIntent: SnippetIntent {
         self.answerID = answerID
     }
 
-    /// The card and buttons for `answerID`: the stored answer's, or the expired card with only "Open".
-    static func content(for answerID: String, in store: AnswerSnippetStore) -> (card: AnswerCard, actions: AnswerCardActions) {
-        let answer = store.answer(for: answerID)
+    /// The card and buttons for `answerID`: the stored answer's, or the expired card with only "Open"
+    /// when it is gone or its day has passed.
+    static func content(
+        for answerID: String, in store: AnswerSnippetStore, calendar: Calendar = .autoupdatingCurrent
+    ) -> (card: AnswerCard, actions: AnswerCardActions) {
+        let now = store.now()
+        let answer = store.answer(for: answerID).flatMap { $0.context?.isExpired(now: now, calendar: calendar) == true ? nil : $0 }
         return (
             answer?.card ?? expiredCard,
             AnswerCardActions(answerID: answerID, offers: answer?.context?.offers ?? [])
@@ -67,12 +75,15 @@ struct ShowFollowUpIntent: AppIntent {
         self.followUp = followUp
     }
 
-    /// An unknown id or follow-up does nothing: the card stays as it is.
+    /// An unknown id or follow-up does nothing: the card stays as it is. Once the day has changed the
+    /// request's dates are stale, so the card is replaced by the expired one instead of answering for another day.
     func perform() async throws -> some IntentResult {
-        guard let kind = AnswerFollowUp(rawValue: followUp),
-              let request = store.answer(for: answerID)?.context?.request
-        else { return .result() }
-        let next = await answerer.answerer.answer(kind, to: request)
+        guard let kind = AnswerFollowUp(rawValue: followUp), let context = store.answer(for: answerID)?.context else { return .result() }
+        if context.isExpired(now: store.now(), calendar: .autoupdatingCurrent) {
+            store.replace(AnswerSnippetIntent.expiredAnswer, for: answerID)
+            return .result()
+        }
+        let next = await answerer.answerer.answer(kind, to: context.request)
         store.replace(next, for: answerID)
         return .result()
     }

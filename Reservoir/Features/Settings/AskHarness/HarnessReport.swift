@@ -6,16 +6,20 @@ import Foundation
 /// PRIVACY: this must never contain anything derived from the user's store: no answer text, amounts,
 /// `QueryResult`, validation matches or resolved names, clamps or dataset dates. It holds only the
 /// model's form output for the (synthetic) fixture phrase, scoring, timings and token counts. It is
-/// built from `HarnessOutcome`, which carries none of the store-derived data, to keep that true.
-/// The phrase lists the harness can run: the tuned catalog, and two held-out lists that nothing is tuned against.
+/// built from `HarnessOutcome`, which carries none of the store-derived data, to keep that true. The
+/// refusal a fixture expects is a case name (`QueryRejection.Kind`), never a name or a date.
+/// The phrase lists the harness can run: the tuned catalog, two held-out lists that nothing is
+/// tuned against, and the questions the code review found answered wrongly (`reviewed`, its own
+/// score, not part of the go/no-go numbers).
 enum HarnessSet: String, Encodable {
-    case catalog, heldOut, heldOut2
+    case catalog, heldOut, heldOut2, reviewed
 
     var fixtures: [HarnessFixture] {
         switch self {
         case .catalog: AskHarnessFixtures.all
         case .heldOut: AskHarnessFixtures.heldOut
         case .heldOut2: AskHarnessFixtures.heldOut2
+        case .reviewed: AskHarnessFixtures.reviewed
         }
     }
 
@@ -24,6 +28,7 @@ enum HarnessSet: String, Encodable {
         case .catalog: "ask-harness-results.json"
         case .heldOut: "ask-harness-heldout.json"
         case .heldOut2: "ask-harness-heldout2.json"
+        case .reviewed: "ask-harness-reviewed.json"
         }
     }
 }
@@ -79,6 +84,8 @@ struct HarnessReport: Encodable {
         /// Whether the validated request matched; with the names of the fields that did not.
         var endToEndPassed: Bool
         var endToEndFailedFields: [String]
+        /// The refusal the fixture expects, as a case name; nil when it expects an answer.
+        var expectedRejection: String?
         var failure: String?
         var seconds: Double?
         var inputTokens: Int?
@@ -115,7 +122,8 @@ struct HarnessReport: Encodable {
                 critical: HarnessScoring.isCritical(expected),
                 nameItem: expected.merchantText != nil || expected.categoryText != nil || expected.accountText != nil,
                 passed: outcome.passed, endToEndPassed: outcome.endToEndPassed,
-                endToEndFailedFields: outcome.endToEndDifferences ?? [], failure: outcome.failure, seconds: outcome.seconds,
+                endToEndFailedFields: outcome.endToEndDifferences ?? [],
+                expectedRejection: outcome.fixture.endToEndRejection?.rawValue, failure: outcome.failure, seconds: outcome.seconds,
                 inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens,
                 differences: outcome.differences.map { Difference(field: $0.field, expected: $0.expected, actual: $0.actual) },
                 produced: outcome.produced.map {

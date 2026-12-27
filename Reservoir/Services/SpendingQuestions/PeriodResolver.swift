@@ -1,12 +1,14 @@
 import Foundation
 
 /// Turns a named period ("last month", "October", "Saturday") into a concrete date range. The
-/// model never supplies a year or a date; every choice about which occurrence is meant is made
-/// here: the most recent one that has already started.
+/// model never supplies a year or a date; a year comes only from the question's words
+/// (`QuestionPeriod`), and with none, every choice about which occurrence is meant is made here:
+/// the most recent one that has already started.
 enum PeriodResolver {
     /// Months back a period may reach: the current month and the 23 before it.
     static let windowMonths = 24
-    static let maximumDays = 90
+    /// Days a `lastNDays` period may reach back: the 24-month window.
+    static let maximumDays = 730
     /// Years to search back for a valid occurrence of a month and day (a February 29 needs up to 8).
     private static let yearSearchLimit = 8
 
@@ -43,6 +45,10 @@ enum PeriodResolver {
             return monthPeriod(raw.kind, containing: date)
         case .namedMonth:
             guard let month = raw.month, (1...12).contains(month) else { return .failure(.impossibleDate) }
+            if let year = raw.year {
+                guard let start = calendar.date(from: DateComponents(year: year, month: month, day: 1)) else { return .failure(.impossibleDate) }
+                return start > now ? .failure(.futurePeriod) : monthPeriod(raw.kind, containing: start)
+            }
             let nowParts = calendar.dateComponents([.year, .month], from: now)
             guard let nowYear = nowParts.year, let nowMonth = nowParts.month,
                   let start = calendar.date(from: DateComponents(year: month <= nowMonth ? nowYear : nowYear - 1, month: month, day: 1))
@@ -54,14 +60,12 @@ enum PeriodResolver {
             guard let day = dayStart(today, plus: -1, calendar) else { return .failure(.impossibleDate) }
             return dayPeriod(raw.kind, day)
         case .namedDay:
-            guard let month = raw.month, let day = raw.day, let date = mostRecent(month: month, day: day, today: today, calendar: calendar)
-            else { return .failure(.impossibleDate) }
-            return dayPeriod(raw.kind, date)
+            switch namedDate(raw, today: today, calendar: calendar) {
+            case .success(let day): return dayPeriod(raw.kind, day)
+            case .failure(let rejection): return .failure(rejection)
+            }
         case .weekdayAgo:
-            guard let weekday = raw.weekday, (1...7).contains(weekday) else { return .failure(.impossibleDate) }
-            var back = (calendar.component(.weekday, from: today) - weekday + 7) % 7
-            if back == 0 { back = 7 }
-            guard let day = dayStart(today, plus: -back, calendar) else { return .failure(.impossibleDate) }
+            guard let day = lastWeekday(raw.weekday, today: today, calendar: calendar) else { return .failure(.impossibleDate) }
             return dayPeriod(raw.kind, day)
         case .thisWeek:
             guard let week = calendar.dateInterval(of: .weekOfYear, for: now) else { return .failure(.impossibleDate) }
@@ -78,6 +82,26 @@ enum PeriodResolver {
             if days != requested { clamps.append(.numberLimited) }
             guard let start = dayStart(today, plus: -(days - 1), calendar) else { return .failure(.impossibleDate) }
             return .success(make(raw.kind, start, tomorrow, now: now, clamps: clamps))
+        case .wholeYear:
+            guard let year = raw.year, let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
+                  let end = calendar.date(from: DateComponents(year: year + 1, month: 1, day: 1))
+            else { return .failure(.impossibleDate) }
+            return start > now ? .failure(.futurePeriod) : .success(make(raw.kind, start, end, now: now, clamps: clamps))
+        case .sinceDay:
+            switch namedDate(raw, today: today, calendar: calendar) {
+            case .success(let day): return .success(make(raw.kind, day, tomorrow, now: now, clamps: clamps))
+            case .failure(let rejection): return .failure(rejection)
+            }
+        case .sinceWeekday:
+            guard let day = lastWeekday(raw.weekday, today: today, calendar: calendar) else { return .failure(.impossibleDate) }
+            return .success(make(raw.kind, day, tomorrow, now: now, clamps: clamps))
+        case .weekOfDay:
+            switch namedDate(raw, today: today, calendar: calendar) {
+            case .success(let day):
+                guard let week = calendar.dateInterval(of: .weekOfYear, for: day) else { return .failure(.impossibleDate) }
+                return .success(make(raw.kind, week.start, week.end, now: now, clamps: clamps))
+            case .failure(let rejection): return .failure(rejection)
+            }
         case .lastNMonths:
             guard let requested = raw.nMonths, requested >= 2 else { return .failure(.impossibleDate) }
             let months = min(requested, windowMonths)
@@ -100,7 +124,7 @@ enum PeriodResolver {
                   let prior = calendar.dateInterval(of: .month, for: before)
             else { return nil }
             return sliced(prior: prior, of: period, kind: .monthsAgo, now: now, calendar: calendar)
-        case .thisWeek, .lastWeek:
+        case .thisWeek, .lastWeek, .weekOfDay:
             guard let before = dayStart(period.start, plus: -1, calendar),
                   let prior = calendar.dateInterval(of: .weekOfYear, for: before)
             else { return nil }
@@ -112,7 +136,7 @@ enum PeriodResolver {
             let days = calendar.dateComponents([.day], from: period.start, to: period.end).day ?? 0
             guard days > 0, let start = dayStart(period.start, plus: -days, calendar) else { return nil }
             return ResolvedPeriod(kind: .lastNDays, start: start, end: period.start, isInProgress: false)
-        case .lastNMonths:
+        case .lastNMonths, .wholeYear, .sinceDay, .sinceWeekday:
             return nil
         }
     }
@@ -146,6 +170,32 @@ enum PeriodResolver {
             period: ResolvedPeriod(kind: kind, start: start, end: end, isInProgress: start <= now && now < end),
             clamps: clamps
         )
+    }
+
+    /// The day a period names: with a year, exactly that day (a future one is `.futurePeriod`, one that
+    /// never exists such as February 29 in 2025 is `.impossibleDate`); with none, the latest one on or
+    /// before today.
+    private static func namedDate(
+        _ raw: RawQuery.Period, today: Date, calendar: Calendar
+    ) -> Swift.Result<Date, QueryRejection> {
+        guard let month = raw.month, let day = raw.day else { return .failure(.impossibleDate) }
+        guard let year = raw.year else {
+            return mostRecent(month: month, day: day, today: today, calendar: calendar).map { .success($0) } ?? .failure(.impossibleDate)
+        }
+        guard (1...12).contains(month), (1...31).contains(day),
+              let date = calendar.date(from: DateComponents(year: year, month: month, day: day)),
+              calendar.dateComponents([.month, .day], from: date) == DateComponents(month: month, day: day)
+        else { return .failure(.impossibleDate) }
+        let start = calendar.startOfDay(for: date)
+        return start > today ? .failure(.futurePeriod) : .success(start)
+    }
+
+    /// The most recent `weekday` (1 = Sunday) before today; a week ago when today is that day.
+    private static func lastWeekday(_ weekday: Int?, today: Date, calendar: Calendar) -> Date? {
+        guard let weekday, (1...7).contains(weekday) else { return nil }
+        var back = (calendar.component(.weekday, from: today) - weekday + 7) % 7
+        if back == 0 { back = 7 }
+        return dayStart(today, plus: -back, calendar)
     }
 
     /// The latest date on or before `today` with this month and day; nil when the combination

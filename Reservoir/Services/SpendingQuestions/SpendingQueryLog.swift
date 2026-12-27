@@ -15,6 +15,7 @@ enum SpendingQueryLog {
         if let metric = raw.metric { parts.append("metric=\(metric.rawValue)") }
         if let period = raw.period { parts.append("period=\(summary(period))") }
         if let compare = raw.comparePeriod { parts.append("compare=\(summary(compare))") }
+        if let refusal = raw.refusal { parts.append("refusal=\(refusal.kind.rawValue)") }
         if !raw.groupBy.isEmpty { parts.append("groupBy=" + raw.groupBy.map(\.rawValue).joined(separator: "+")) }
         let present: [(String, Bool)] = [
             ("merchantText", raw.merchantText != nil), ("categoryText", raw.categoryText != nil),
@@ -32,12 +33,8 @@ enum SpendingQueryLog {
     static func summary(_ validation: QueryValidation) -> String {
         switch validation {
         case .rejected(let rejection):
-            switch rejection {
-            case .unsupportedQuestion: return "rejected=unsupportedQuestion"
-            case .futurePeriod: return "rejected=futurePeriod"
-            case .impossibleDate: return "rejected=impossibleDate"
-            case .nameNotFound(let kind, _): return "rejected=nameNotFound(\(kind.rawValue))"
-            }
+            if case .nameNotFound(let kind, _) = rejection { return "rejected=nameNotFound(\(kind.rawValue))" }
+            return "rejected=\(rejection.kind.rawValue)"
         case .valid(let request):
             var parts = ["intent=\(request.intent.rawValue)", "period=\(request.period.kind.rawValue)"]
             if let compare = request.comparePeriod { parts.append("compare=\(compare.kind.rawValue)\(compare.isSameDaysSlice ? "(sameDays)" : "")") }
@@ -51,11 +48,10 @@ enum SpendingQueryLog {
         }
     }
 
+    /// The kind and the relative counts only (months back, days, months): never a month, day, year or
+    /// weekday, which would put a date from the question in the log.
     private static func summary(_ period: RawQuery.Period) -> String {
-        let numbers: [(String, Int?)] = [
-            ("monthsAgo", period.monthsAgo), ("month", period.month), ("day", period.day),
-            ("weekday", period.weekday), ("nDays", period.nDays), ("nMonths", period.nMonths),
-        ]
+        let numbers: [(String, Int?)] = [("monthsAgo", period.monthsAgo), ("nDays", period.nDays), ("nMonths", period.nMonths)]
         let set = numbers.compactMap { name, value in value.map { "\(name)=\($0)" } }
         return set.isEmpty ? period.kind.rawValue : "\(period.kind.rawValue)(\(set.joined(separator: ",")))"
     }
@@ -74,6 +70,7 @@ extension Clamp {
         case .groupByDropped: "groupByDropped"
         case .groupByDefaulted: "groupByDefaulted"
         case .nameKindSwapped: "nameKindSwapped"
+        case .nameBroadened: "nameBroadened"
         }
     }
 }

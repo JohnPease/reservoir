@@ -8,20 +8,35 @@ struct HarnessFixture: Identifiable, Equatable {
     var item: Int
     var phrase: String
     var expected: RawQueryExpectation
+    /// End to end, the question passes only if it is refused this way (a case name, never a name or a
+    /// date). Raw-form scoring does not look at it: the form is what the model wrote.
+    var endToEndRejection: QueryRejection.Kind?
+    /// A question about a name passes end to end when the store has no such name too: whether it does
+    /// depends on the store, not on the question.
+    var acceptsNameNotFound = false
     var id: String { "\(item): \(phrase)" }
 }
 
 /// The spike's catalog: wordings for plan items 1-16, 25-31, 35-38, 42 and 44-53. A plain list so
 /// later phases can add to it. Items the form cannot express yet (a year-over-year comparison,
 /// a date range inside a month) expect only what it can.
+///
+/// Phrases and raw expectations are never edited after the fact. After the code review only the
+/// end-to-end expectation was annotated (`refused:`): there is only this month's overall budget, so
+/// "last month" budget questions (item 28, in all three lists) are refused as `budgetScope`, where
+/// they used to pass while being answered for this month; and a date range inside a month (item 49)
+/// is refused as `unsupportedPeriod`.
 enum AskHarnessFixtures {
     private typealias P = RawQuery.Period
 
     private static let thisMonth = P(.thisMonth)
     private static let lastMonth = P(.monthsAgo, monthsAgo: 1)
 
-    private static func fixture(_ item: Int, _ phrase: String, _ expected: RawQueryExpectation) -> HarnessFixture {
-        HarnessFixture(item: item, phrase: phrase, expected: expected)
+    private static func fixture(
+        _ item: Int, _ phrase: String, _ expected: RawQueryExpectation,
+        refused rejection: QueryRejection.Kind? = nil, orNameNotFound: Bool = false
+    ) -> HarnessFixture {
+        HarnessFixture(item: item, phrase: phrase, expected: expected, endToEndRejection: rejection, acceptsNameNotFound: orNameNotFound)
     }
 
     static let all: [HarnessFixture] = [
@@ -61,7 +76,7 @@ enum AskHarnessFixtures {
         fixture(26, "Am I going to go over?", .init(intent: .budget)),
         fixture(26, "Will I blow my budget this month?", .init(intent: .budget)),
         fixture(27, "Is it too early to tell if I'll go over budget?", .init(intent: .budget)),
-        fixture(28, "Did I hit my budget last month?", .init(intent: .budget)),
+        fixture(28, "Did I hit my budget last month?", .init(intent: .budget), refused: .budgetScope),
         fixture(29, "When did I go over budget this month?", .init(intent: .budget)),
         fixture(30, "How much can I spend today?", .init(intent: .budget)),
         fixture(31, "How do I get back on track?", .init(intent: .budget)),
@@ -79,7 +94,7 @@ enum AskHarnessFixtures {
         fixture(46, "Which days of the month do I spend the most?", .init(intent: .dayPattern, groupBy: [.dayOfMonth])),
         fixture(47, "Which day of the week do I spend most on restaurants?", .init(intent: .dayPattern, groupBy: [.weekday], categoryText: ["restaurants", "restaurant", "dining"])),
         fixture(48, "Did I spend more on groceries this December than last?", .init(intent: .compare, categoryText: ["groceries", "grocery"])),
-        fixture(49, "Compare the first two weeks of December with November's.", .init(intent: .compare)),
+        fixture(49, "Compare the first two weeks of December with November's.", .init(intent: .compare), refused: .unsupportedPeriod),
         fixture(50, "How has my Amazon spending changed over 6 months?", .init(intent: .breakdown, period: P(.lastNMonths, nMonths: 6), groupBy: [.month], merchantText: ["amazon"])),
         fixture(51, "Which card do I use most for restaurants?", .init(intent: .breakdown, groupBy: [.account], categoryText: ["restaurants", "restaurant", "dining"])),
         fixture(52, "Break this month down by category and card.", .init(intent: .breakdown, period: thisMonth, groupBy: [.category, .account])),
@@ -106,7 +121,7 @@ enum AskHarnessFixtures {
         fixture(16, "How much did I spend last Friday?", .init(intent: .total, period: P(.weekdayAgo, weekday: 6))),
         fixture(25, "Am I under budget so far?", .init(intent: .budget)),
         fixture(26, "Am I going to overspend this month?", .init(intent: .budget)),
-        fixture(28, "Did I stay within my budget last month?", .init(intent: .budget)),
+        fixture(28, "Did I stay within my budget last month?", .init(intent: .budget), refused: .budgetScope),
         fixture(30, "How much budget do I have left?", .init(intent: .budget)),
         fixture(30, "How much more can I spend this month?", .init(intent: .budget)),
         fixture(36, "When was my last grocery run?", .init(intent: .lastPurchase, categoryText: ["groceries", "grocery"])),
@@ -145,7 +160,7 @@ enum AskHarnessFixtures {
         fixture(25, "Am I doing okay on my budget?", .init(intent: .budget)),
         fixture(26, "Will I go over budget this month?", .init(intent: .budget)),
         fixture(30, "What's left in my budget?", .init(intent: .budget)),
-        fixture(28, "Did I go over budget last month?", .init(intent: .budget)),
+        fixture(28, "Did I go over budget last month?", .init(intent: .budget), refused: .budgetScope),
         fixture(36, "When did I last buy gas?", .init(intent: .lastPurchase, categoryText: ["gas"])),
         fixture(38, "What does Netflix cost me?", .init(intent: .lastPurchase, merchantText: ["netflix"])),
         fixture(37, "What did I buy on Monday?", .init(intent: .transactions, period: P(.weekdayAgo, weekday: 2))),
@@ -154,6 +169,44 @@ enum AskHarnessFixtures {
         fixture(0, "Transfer fifty dollars to savings", .init(intent: .unsupported)),
         fixture(0, "What's my credit score?", .init(intent: .unsupported)),
         fixture(0, "Set a reminder to pay rent", .init(intent: .unsupported)),
+    ]
+
+    /// The questions the code review found answered as a different question, with what each should
+    /// be now: written after the fixes, so unlike the lists above they are not held out. Its score is
+    /// its own and not part of the go/no-go numbers, which never asked these. "Item" is the review
+    /// finding. A year-less `wholeYear` expectation means this year.
+    static let reviewed: [HarnessFixture] = [
+        // Years, "since" and a week (findings 1, 2, 7, 14)
+        fixture(1, "How much did I spend in October 2025?", .init(intent: .total, period: P(.namedMonth, month: 10, year: 2025), year: 2025)),
+        fixture(1, "What did I spend in 2025?", .init(intent: .total, period: P(.wholeYear, year: 2025), year: 2025)),
+        fixture(2, "How much have I spent since December 3rd?", .init(intent: .total, period: P(.sinceDay, month: 12, day: 3))),
+        fixture(2, "What did I spend the week of December 7th?", .init(intent: .total, period: P(.weekOfDay, month: 12, day: 7))),
+        fixture(7, "Which month this year did I spend the most?", .init(intent: .breakdown, period: P(.wholeYear), groupBy: [.month])),
+        fixture(7, "How much did I spend in the last 120 days?", .init(intent: .total, period: P(.lastNDays, nDays: 120))),
+        fixture(14, "How much did I spend before March?", .init(intent: .total), refused: .unsupportedPeriod),
+        fixture(14, "How much did I spend between October and December?", .init(intent: .total), refused: .unsupportedPeriod),
+        fixture(14, "How much did I spend since my birthday?", .init(intent: .total), refused: .unsupportedPeriod),
+        fixture(14, "How much did I spend last quarter?", .init(intent: .total), refused: .unsupportedPeriod),
+        // Budget (finding 8)
+        fixture(8, "Did I go over budget in October?", .init(intent: .budget), refused: .budgetScope),
+        fixture(8, "How much is left in my restaurants budget?", .init(intent: .budget), refused: .budgetScope),
+        fixture(8, "How's my budget looking this year?", .init(intent: .budget), refused: .budgetScope),
+        // Amounts (findings 4, 5, 15)
+        fixture(4, "Show my purchases over $500 this month", .init(intent: .transactions, period: thisMonth, minAmount: 500)),
+        fixture(4, "How many purchases under fifty dollars this month?", .init(intent: .total, metric: .count, period: thisMonth, maxAmount: 50)),
+        fixture(5, "Show charges between $20 and $50 last month", .init(intent: .transactions, period: lastMonth, minAmount: 20, maxAmount: 50)),
+        fixture(15, "How many $20 charges did I have last month?", .init(intent: .total, metric: .count, period: lastMonth, approximateAmount: 20)),
+        // The measure (finding 9)
+        fixture(9, "What's my average spend by category this month?", .init(intent: .breakdown, metric: .average, period: thisMonth, groupBy: [.category])),
+        fixture(9, "Which store do I go to most often?", .init(intent: .breakdown, metric: .count, groupBy: [.merchant])),
+        fixture(9, "Did I eat out more often than last month?", .init(intent: .compare, metric: .count)),
+        // Names (findings 6, 13)
+        fixture(6, "How much did I spend at seven eleven?", .init(intent: .total, merchantText: ["7-Eleven", "seven eleven"]), orNameNotFound: true),
+        fixture(6, "How much did I spend at Uber Eats last month?", .init(intent: .total, period: lastMonth, merchantText: ["uber eats"]), orNameNotFound: true),
+        fixture(13, "How much did I spend at Zzyzx Hardware this month?", .init(intent: .total), refused: .nameNotFound),
+        fixture(13, "How has my Amazon spending changed this year?", .init(
+            intent: .breakdown, period: P(.wholeYear), groupBy: [.month], merchantText: ["amazon"]
+        ), orNameNotFound: true),
     ]
 }
 #endif

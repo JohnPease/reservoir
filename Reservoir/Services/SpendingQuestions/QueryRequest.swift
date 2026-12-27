@@ -84,6 +84,8 @@ enum Clamp: Equatable, Sendable {
     /// The model put a business name where a type of spending belongs (or the reverse); the other
     /// kind of name matched, so that was used.
     case nameKindSwapped
+    /// No merchant is called what was asked, but one whose name is inside it is; the answer is for that one.
+    case nameBroadened(asked: String, used: String)
 }
 
 enum QueryRejection: Error, Equatable, Sendable {
@@ -93,9 +95,42 @@ enum QueryRejection: Error, Equatable, Sendable {
     case impossibleDate
     /// `text` is what the user said; it is spoken back but never logged.
     case nameNotFound(NameKind, text: String)
+    /// A stretch of time the question states but Reservoir cannot read (a range, a quarter, a holiday).
+    case unsupportedPeriod
+    /// The period ended before the first transaction; `Date` is where the data starts.
+    case beforeData(Date)
+    /// The earlier period of a comparison starts before the data does.
+    case comparisonBeforeData(Date)
+    /// The period ended before the 24-month window; `Date` is where the window starts.
+    case beforeWindow(Date)
+    /// A budget question about anything but this month's overall budget.
+    case budgetScope
+    /// The question states an amount, or amounts, that could not be placed.
+    case unclearAmount
 
     enum NameKind: String, Sendable {
         case merchant, category, account
+    }
+
+    /// The rejection without what it carries, for logs and the harness: never a name or a date.
+    enum Kind: String, CaseIterable, Sendable {
+        case unsupportedQuestion, futurePeriod, impossibleDate, nameNotFound, unsupportedPeriod
+        case beforeData, comparisonBeforeData, beforeWindow, budgetScope, unclearAmount
+    }
+
+    var kind: Kind {
+        switch self {
+        case .unsupportedQuestion: .unsupportedQuestion
+        case .futurePeriod: .futurePeriod
+        case .impossibleDate: .impossibleDate
+        case .nameNotFound: .nameNotFound
+        case .unsupportedPeriod: .unsupportedPeriod
+        case .beforeData: .beforeData
+        case .comparisonBeforeData: .comparisonBeforeData
+        case .beforeWindow: .beforeWindow
+        case .budgetScope: .budgetScope
+        case .unclearAmount: .unclearAmount
+        }
     }
 }
 

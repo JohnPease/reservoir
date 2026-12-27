@@ -28,8 +28,8 @@ final class AskReservoirModelTests: XCTestCase {
             period: .init(.monthsAgo, monthsAgo: 1), comparePeriod: .init(.namedMonth, month: 10),
             groupBy: [.category, .account],
             merchantText: "Starbucks", categoryText: "coffee", accountText: "Chase", fixedVariable: .fixed,
-            approximateAmount: 84, minAmount: 1, maxAmount: 90, pendingOnly: true, manualOnly: nil, limit: 3, sort: .newestFirst
-        ))
+            approximateAmount: nil, minAmount: 1, maxAmount: nil, pendingOnly: true, manualOnly: nil, limit: 3, sort: .newestFirst
+        ), "the amounts are the ones the words state (over $1), not the model's 84 and 90")
     }
 
     func test_wordsOutsideTheAllowedListFallBackToTheSafestMeaning() {
@@ -164,7 +164,7 @@ final class AskReservoirModelTests: XCTestCase {
         XCTAssertNil(bare.maxAmount)
         XCTAssertNil(bare.pendingOnly)
         XCTAssertNil(bare.manualOnly)
-        let asked = spec.raw(question: "Pending bills over $10 I added by hand, about 84")
+        let asked = spec.raw(question: "Pending bills over $10 I added by hand, about $84 under $90")
         XCTAssertEqual(asked.fixedVariable, .fixed)
         XCTAssertEqual(asked.approximateAmount, 84)
         XCTAssertEqual(asked.minAmount, 10)
@@ -204,10 +204,15 @@ final class AskReservoirModelTests: XCTestCase {
 
     func test_theFormListsEveryAllowedIntentAndPeriod() {
         XCTAssertEqual(RawQuery.Intent.rawValues.count, 8)
-        XCTAssertEqual(RawQuery.PeriodKind.rawValues.count, 12)
+        XCTAssertEqual(RawQuery.PeriodKind.rawValues.count, 16)
         XCTAssertEqual(RawQuery.PeriodKind.modelValues.count, 11)
-        XCTAssertFalse(RawQuery.PeriodKind.modelValues.contains("lastNMonths"))
-        XCTAssertEqual(Set(RawQuery.PeriodKind.modelValues), Set(RawQuery.PeriodKind.rawValues).subtracting(["lastNMonths"]))
+        for kind in ["lastNMonths", "wholeYear", "sinceDay", "sinceWeekday", "weekOfDay"] {
+            XCTAssertFalse(RawQuery.PeriodKind.modelValues.contains(kind), kind)
+        }
+        XCTAssertEqual(
+            Set(RawQuery.PeriodKind.modelValues),
+            Set(RawQuery.PeriodKind.rawValues).subtracting(["lastNMonths", "wholeYear", "sinceDay", "sinceWeekday", "weekOfDay"])
+        )
         XCTAssertEqual(RawQuery.Dimension.rawValues.count, 11)
         XCTAssertTrue(RawQuery.Sort.rawValues.contains("largestFirst"))
     }

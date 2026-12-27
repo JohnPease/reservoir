@@ -11,6 +11,7 @@ enum QueryValidator {
     static let timeDimensions: Set<RawQuery.Dimension> = [.day, .weekday, .dayOfMonth, .weekOfMonth, .monthHalf, .month]
 
     static func validate(_ raw: RawQuery, in dataset: SpendingDataset) -> QueryValidation {
+        if let refusal = raw.refusal { return .rejected(refusal) }
         guard raw.intent != .unsupported else { return .rejected(.unsupportedQuestion) }
         var clamps: [Clamp] = []
 
@@ -30,11 +31,14 @@ enum QueryValidator {
             } else {
                 comparePeriod = PeriodResolver.previousEquivalent(of: period, now: dataset.now, calendar: dataset.calendar)
             }
+            if let comparePeriod, let rejection = comparisonRejection(period, comparePeriod, in: dataset) { return .rejected(rejection) }
         }
 
         var filters = ResolvedFilters()
-        if raw.intent != .budget {
-            if let rejection = resolveNames(raw, dataset: dataset, into: &filters, clamps: &clamps) { return .rejected(rejection) }
+        if raw.intent == .budget {
+            if namesSomethingInTheData(raw, dataset) { return .rejected(.budgetScope) }
+        } else if let rejection = resolveNames(raw, dataset: dataset, into: &filters, clamps: &clamps) {
+            return .rejected(rejection)
         }
         filters.fixedVariable = raw.fixedVariable
         filters.pendingOnly = raw.pendingOnly ?? false
@@ -56,7 +60,9 @@ enum QueryValidator {
 
     // MARK: - Period
 
-    /// The period, kept inside the 24-month window; notes when it starts before the data does.
+    /// The period, kept inside the 24-month window and the data. One that ends before the window, or
+    /// before the first transaction, is refused (it would otherwise read as "nothing spent"); one
+    /// that starts before either is cut and noted.
     private static func resolvePeriod(
         _ raw: RawQuery, dataset: SpendingDataset, clamps: inout [Clamp]
     ) -> Swift.Result<ResolvedPeriod, QueryRejection> {
@@ -73,20 +79,39 @@ enum QueryValidator {
         case .success(let resolved):
             clamps.append(contentsOf: resolved.clamps)
             var period = resolved.period
-            let calendar = dataset.calendar
-            if let monthStart = calendar.dateInterval(of: .month, for: dataset.now)?.start,
-               let windowStart = calendar.date(byAdding: .month, value: -(PeriodResolver.windowMonths - 1), to: monthStart),
-               period.start < windowStart {
-                period.start = windowStart
-                period.end = max(period.end, windowStart)
-                clamps.append(.limitedTo24Months)
+            guard raw.intent != .budget else { return .success(period) }
+            if let windowStart = windowStart(dataset) {
+                if period.end <= windowStart { return .failure(.beforeWindow(windowStart)) }
+                if period.start < windowStart {
+                    period.start = windowStart
+                    clamps.append(.limitedTo24Months)
+                }
             }
-            if let earliest = dataset.earliestDate, raw.intent != .budget {
-                let firstDay = calendar.startOfDay(for: earliest)
+            if let earliest = dataset.earliestDate {
+                let firstDay = dataset.calendar.startOfDay(for: earliest)
+                // A last purchase with no period looks as far back as it must.
+                if raw.period != nil || raw.intent != .lastPurchase, period.end <= earliest { return .failure(.beforeData(firstDay)) }
                 if period.start < firstDay { clamps.append(.startedAtEarliestData(firstDay)) }
             }
             return .success(period)
         }
+    }
+
+    /// The first day of the 24-month window: the current month and the 23 before it.
+    private static func windowStart(_ dataset: SpendingDataset) -> Date? {
+        let calendar = dataset.calendar
+        guard let monthStart = calendar.dateInterval(of: .month, for: dataset.now)?.start else { return nil }
+        return calendar.date(byAdding: .month, value: -(PeriodResolver.windowMonths - 1), to: monthStart)
+    }
+
+    /// Why two periods cannot be compared: one is beyond the window, or the data does not reach back
+    /// to the first day of the earlier one (so a missing history is never read as no spending).
+    private static func comparisonRejection(
+        _ period: ResolvedPeriod, _ other: ResolvedPeriod, in dataset: SpendingDataset
+    ) -> QueryRejection? {
+        if let windowStart = windowStart(dataset), other.end <= windowStart { return .beforeWindow(windowStart) }
+        if let firstDay = dataset.startsAfter(min(period.start, other.start)) { return .comparisonBeforeData(firstDay) }
+        return nil
     }
 
     // MARK: - Names
@@ -106,15 +131,11 @@ enum QueryValidator {
         let categoryText = nonEmpty(raw.categoryText)
         let accountText = nonEmpty(raw.accountText)
         func matchMerchants(_ text: String) -> NameMatcher.Matches<String>? { NameMatcher.match(text, in: merchants) }
-        /// Matches by any name of the account; each account once, whichever names matched.
-        func matchAccounts(_ text: String) -> NameMatcher.Matches<String>? {
-            guard let found = NameMatcher.match(accountQuery(text), in: accounts) else { return nil }
-            var seen = Set<String>()
-            let once = found.matches.filter { seen.insert($0.value).inserted }
-            return NameMatcher.Matches(matches: once, kind: found.kind)
-        }
+        func matchAccounts(_ text: String) -> NameMatcher.Matches<String>? { Self.matchAccounts(text, in: accounts) }
 
         var merchantFound = merchantText.flatMap(matchMerchants)
+        /// The text the merchants were found for, which can be a category or account word the model misplaced.
+        var merchantFoundFor = merchantFound == nil ? nil : merchantText
         var categoryFound = categoryText.flatMap { matchCategories($0, in: categories) }
         var accountFound = accountText.flatMap(matchAccounts)
         var movedOut: Set<QueryRejection.NameKind> = []
@@ -130,10 +151,12 @@ enum QueryValidator {
         }
         if let text = categoryText, categoryFound == nil, merchantText == nil, let found = matchMerchants(text) {
             merchantFound = found
+            merchantFoundFor = text
             movedOut.insert(.category)
         }
         if let text = accountText, accountFound == nil, merchantText == nil, let found = matchMerchants(text) {
             merchantFound = found
+            merchantFoundFor = text
             movedOut.insert(.account)
         }
 
@@ -145,6 +168,7 @@ enum QueryValidator {
         if let found = merchantFound {
             filters.merchants = found.matches.map(\.name)
             filters.merchantMatch = found.kind
+            if let asked = merchantFoundFor, let note = broadening(of: asked, by: found) { clamps.append(note) }
         }
         if let found = categoryFound {
             filters.categories = found.matches.map(\.value)
@@ -159,6 +183,41 @@ enum QueryValidator {
             filters.accountMatch = found.kind
         }
         return nil
+    }
+
+    /// A note when the merchants were found only because the asked name contains theirs ("Uber Eats"
+    /// asked, "Uber" found): the answer is for those, and says so.
+    private static func broadening(of asked: String, by found: NameMatcher.Matches<String>) -> Clamp? {
+        guard found.kind == .contains else { return nil }
+        let used = found.matches.map(\.name).filter { NameMatcher.isBroader(asked, than: $0) }
+        return used.isEmpty ? nil : .nameBroadened(asked: asked, used: AnswerTemplates.namedList(used))
+    }
+
+    /// Matches by any name of the account; each account once, whichever names matched.
+    private static func matchAccounts(
+        _ text: String, in accounts: [(name: String, value: String)]
+    ) -> NameMatcher.Matches<String>? {
+        guard let found = NameMatcher.match(accountQuery(text), in: accounts) else { return nil }
+        var seen = Set<String>()
+        let once = found.matches.filter { seen.insert($0.value).inserted }
+        return NameMatcher.Matches(matches: once, kind: found.kind)
+    }
+
+    /// Whether a budget question names a store, category or account in the data. There is only this
+    /// month's overall budget, so such a name cannot be answered; one that matches nothing ("my
+    /// monthly budget") is ignored.
+    private static func namesSomethingInTheData(_ raw: RawQuery, _ dataset: SpendingDataset) -> Bool {
+        let merchants = merchantCandidates(dataset)
+        let categories = categoryCandidates(dataset)
+        let accounts = accountCandidates(dataset.knownAccounts)
+        let texts = [raw.merchantText, raw.categoryText, raw.accountText].compactMap(nonEmpty)
+        return texts.contains { text in
+            let kinds: [NameMatcher.Kind?] = [
+                NameMatcher.match(text, in: merchants)?.kind, matchCategories(text, in: categories)?.kind,
+                matchAccounts(text, in: accounts)?.kind,
+            ]
+            return kinds.contains { $0 != nil && $0 != .fuzzy }
+        }
     }
 
     /// The categories a spoken name means. Unless the whole text is a category's exact name, "food,

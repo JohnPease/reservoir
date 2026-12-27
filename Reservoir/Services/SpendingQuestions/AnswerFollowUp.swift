@@ -21,6 +21,14 @@ struct AnswerContext: Equatable, Sendable {
     /// At most two, in display order.
     var offers: [Offer]
     var route: AppRoute
+    /// The dataset's clock when the answer was made. A button's request holds dates fixed then, so
+    /// once the calendar day changes the card is expired rather than answered for a different day.
+    var answeredAt: Date
+
+    /// Whether the calendar day has changed since the answer was made, by the calendar the answer used.
+    func isExpired(now: Date, calendar: Calendar) -> Bool {
+        !calendar.isDate(answeredAt, inSameDayAs: now)
+    }
 }
 
 /// Which follow-ups an answer offers and the request each one runs. Pure.
@@ -31,7 +39,7 @@ enum AnswerFollowUps {
     static func context(for result: QueryResult, request: QueryRequest, dataset: SpendingDataset) -> AnswerContext {
         AnswerContext(
             request: request, offers: offers(for: result, request: request, dataset: dataset),
-            route: route(for: result, request: request, dataset: dataset)
+            route: route(for: result, request: request, dataset: dataset), answeredAt: dataset.now
         )
     }
 
@@ -141,7 +149,8 @@ enum AnswerFollowUps {
     /// page for a budget, Today when there is nothing to show.
     static func route(for result: QueryResult, request: QueryRequest, dataset: SpendingDataset) -> AppRoute {
         let calendar = dataset.calendar
-        let lastDay = calendar.date(byAdding: .day, value: -1, to: request.period.end) ?? request.period.start
+        // A period still running (a year, "since") has no months to come to open.
+        let lastDay = min(calendar.date(byAdding: .day, value: -1, to: request.period.end) ?? request.period.start, dataset.now)
         let month = AppRoute.MonthKey(containing: max(lastDay, request.period.start), calendar: calendar)
         let scope = chargesScope(request.filters)
         switch result {

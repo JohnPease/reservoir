@@ -63,10 +63,22 @@ final class AnswerTemplatesTests: XCTestCase {
         )
         XCTAssertEqual(
             AnswerTemplates.filterPhrase(filters),
-            " at Amazon, Amazon Fresh and 1 more on Groceries on your Chase Freedom on fixed spending that is pending that you added by hand"
+            " at Amazon, Amazon Fresh and 1 more on Groceries on your Chase Freedom on fixed bills that is pending that you added by hand"
         )
         XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters()), "")
         XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(merchants: ["A", "B"])), " at A and B")
+        XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(fixedVariable: .variable)), " on variable spending")
+    }
+
+    func test_amountFiltersAreSaidTheWayTheyWereAsked() {
+        XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(minAmount: 500)), " over $500")
+        XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(maxAmount: 50)), " under $50")
+        XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(minAmount: 50, maxAmount: 100)), " between $50 and $100")
+        XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(approximateAmount: 84)), " of about $84")
+        XCTAssertEqual(AnswerTemplates.filterPhrase(ResolvedFilters(minAmount: Decimal(string: "84.50")!)), " over $84.50", "cents the question stated stay")
+        XCTAssertEqual(
+            AnswerTemplates.filterPhrase(ResolvedFilters(merchants: ["Target"], minAmount: 500)), " at Target over $500"
+        )
     }
 
     func test_accountWordingForOneAndSeveralAccounts() {
@@ -128,7 +140,7 @@ final class AnswerTemplatesTests: XCTestCase {
     func test_comparisonSaysWhichDaysItComparedWith() {
         XCTAssertEqual(
             spoken(RawQuery(intent: .compare, period: P(.thisMonth))),
-            "So far this month you spent $1,758 in total, $98 more than the same days of November, with Food and drink up $75 (mostly Whole Foods), Uncategorized up $20 (mostly Cash market) and Transportation up $3 (mostly Shell)."
+            "So far this month you spent $1,758 in total, $99 more than the same days of November, with Food and drink up $75 (mostly Whole Foods), Uncategorized up $20 (mostly Cash market) and Transportation up $3 (mostly Shell)."
         )
     }
 
@@ -139,12 +151,35 @@ final class AnswerTemplatesTests: XCTestCase {
         )
     }
 
-    func test_comparisonWithNoChangeSaysTheSame() {
-        let rows = [Support.row(11, 3, 40, "Same Co"), Support.row(12, 3, 40, "Same Co")]
+    func test_comparisonWithNoChangeSaysAboutTheSameNeverZeroMore() {
+        let seed = Support.row(10, 20, 5, "Seed")
+        let rows = [seed, Support.row(11, 3, 40, "Same Co"), Support.row(12, 3, 40, "Same Co")]
         XCTAssertEqual(
             spoken(RawQuery(intent: .compare, period: P(.thisMonth)), in: Support.dataset(rows)),
-            "So far this month you spent $40 in total, the same as the same days of November."
+            "So far this month you spent $40 in total, about the same as the same days of November."
         )
+        // $40.20 and $40.40 are both "$40": the difference of the figures said is zero, not "$0 more".
+        let close = [seed, Support.row(11, 3, Decimal(string: "40.20")!, "Same Co"), Support.row(12, 3, Decimal(string: "40.40")!, "Same Co")]
+        let text = spoken(RawQuery(intent: .compare, period: P(.thisMonth)), in: Support.dataset(close))
+        XCTAssertEqual(text, "So far this month you spent $40 in total, about the same as the same days of November.")
+        XCTAssertFalse(text.contains("$0"))
+    }
+
+    func test_theDifferenceIsTheDifferenceOfTheTwoFiguresSaid() {
+        // $1,757.79 and $1,659.49 are said as "$1,758" and "$1,659": the difference said is $99, not the exact $98.30.
+        XCTAssertEqual(WholeDifference.between(Decimal(string: "1757.79")!, Decimal(string: "1659.49")!), WholeDifference(amount: 99, isUp: true))
+        XCTAssertEqual(WholeDifference.between(100, 130), WholeDifference(amount: 30, isUp: false))
+        XCTAssertNil(WholeDifference.between(Decimal(string: "10.2")!, Decimal(string: "10.4")!))
+        XCTAssertNil(WholeDifference.between(5, 5))
+    }
+
+    func test_aMoverWhoseWholeDollarChangeIsZeroIsLeftOut() {
+        let comparison = PeriodComparison(total: 100, previousTotal: 90, comparesPartialMonth: false, movers: [
+            .init(name: "Big", amount: 100, previousAmount: 80, topMerchant: nil),
+            .init(name: "Tiny", amount: Decimal(string: "5.30")!, previousAmount: Decimal(string: "5.10")!, topMerchant: nil),
+        ])
+        XCTAssertEqual(comparison.changes.map(\.mover.name), ["Big"])
+        XCTAssertEqual(comparison.changes.first?.difference, WholeDifference(amount: 20, isUp: true))
     }
 
     func test_comparisonCardShowsEachMoverWithItsChange() {
@@ -271,6 +306,16 @@ final class AnswerTemplatesTests: XCTestCase {
         XCTAssertEqual(AnswerTemplates.rejection(.nameNotFound(.account, text: "Wells")).spoken, "I couldn't find an account called Wells.")
     }
 
+    func test_refusalsSayWhatTheQuestionAskedThatCannotBeAnswered() {
+        func line(_ rejection: QueryRejection) -> String { AnswerTemplates.rejection(rejection, calendar: Support.utc).spoken }
+        XCTAssertEqual(line(.unsupportedPeriod), "I can't look at that stretch of time yet. Try a day, a month, a year, or since a date.")
+        XCTAssertEqual(line(.beforeData(Support.date(2026, 6, 3))), "I only have spending from June 3, 2026, so I can't answer for then.")
+        XCTAssertEqual(line(.comparisonBeforeData(Support.date(2026, 6, 3))), "I only have spending from June 3, 2026, so I can't make that comparison.")
+        XCTAssertEqual(line(.beforeWindow(Support.date(2025, 1, 1))), "I can only look back as far as January 2025.")
+        XCTAssertEqual(line(.budgetScope), "I can only tell you about this month's overall budget.")
+        XCTAssertEqual(line(.unclearAmount), "I'm not sure which amount you mean. Try something like \"over 50 dollars\".")
+    }
+
     func test_modelAndStoreLines() {
         XCTAssertEqual(AnswerTemplates.modelUnavailable(.deviceNotEligible).spoken, "This iPhone can't run Apple Intelligence, so I can't answer questions yet.")
         XCTAssertEqual(AnswerTemplates.modelUnavailable(.appleIntelligenceNotEnabled).spoken, "Turn on Apple Intelligence in Settings to ask questions.")
@@ -297,8 +342,12 @@ final class AnswerTemplatesTests: XCTestCase {
             "You spent $1,758 in total so far this month. I assumed you meant this month."
         )
         XCTAssertEqual(
-            spoken(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 8))),
-            "I didn't find any spending in April. Your data starts on Jun 3."
+            spoken(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 6))),
+            "You spent $20 in total in June. Your data starts on Jun 3."
+        )
+        XCTAssertEqual(
+            AnswerTemplates.clampNote([.periodDefaulted, .nameBroadened(asked: "Uber Eats", used: "Uber")], calendar: Support.utc),
+            "I didn't find Uber Eats, so this is for Uber."
         )
         XCTAssertEqual(AnswerTemplates.clampNote([.limitedTo24Months], calendar: Support.utc), "I can only look back 24 months.")
         XCTAssertEqual(AnswerTemplates.clampNote([.numberLimited], calendar: Support.utc), "I kept that within the range I can look at.")

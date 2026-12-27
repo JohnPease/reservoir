@@ -19,15 +19,23 @@ struct RawQuery: Equatable, Sendable {
         /// The current month and the ones before it, `nMonths` in all. Never offered to the model:
         /// the range is read from the question's words in Swift (`QuestionGrounding.lastNMonths`).
         case lastNMonths
+        /// A whole calendar year (`year`), a day or weekday up to today, and the week holding a day.
+        /// Never offered to the model either: `QuestionPeriod` reads them from the question's words.
+        case wholeYear, sinceDay, sinceWeekday, weekOfDay
+
+        /// The kinds only Swift may name, from the question's words.
+        static let swiftOnly: Set<PeriodKind> = [.lastNMonths, .wholeYear, .sinceDay, .sinceWeekday, .weekOfDay]
 
         /// The kinds the model's form may name.
-        static var modelValues: [String] { allCases.filter { $0 != .lastNMonths }.map(\.rawValue) }
+        static var modelValues: [String] { allCases.filter { !swiftOnly.contains($0) }.map(\.rawValue) }
     }
 
     /// A named period. Which numbers matter depends on `kind`: `monthsAgo` (0-23) for `.monthsAgo`,
-    /// `month` (1-12) for `.namedMonth`, `month` and `day` (1-31) for `.namedDay`, `weekday`
-    /// (1 = Sunday ... 7 = Saturday) for `.weekdayAgo`, `nDays` (1-90) for `.lastNDays`, `nMonths`
-    /// (2-24) for `.lastNMonths`.
+    /// `month` (1-12) for `.namedMonth`, `month` and `day` (1-31) for `.namedDay`, `.sinceDay` and
+    /// `.weekOfDay`, `weekday` (1 = Sunday ... 7 = Saturday) for `.weekdayAgo` and `.sinceWeekday`,
+    /// `nDays` (1-730) for `.lastNDays`, `nMonths` (2-24 or more, clamped later) for `.lastNMonths`.
+    /// `year` (2000-2099) is set only by Swift, from a year in the question's words: it fixes
+    /// `.namedMonth`, `.namedDay`, `.sinceDay` and `.weekOfDay` to that year and is the year of `.wholeYear`.
     struct Period: Equatable, Sendable {
         var kind: PeriodKind
         var monthsAgo: Int?
@@ -36,10 +44,11 @@ struct RawQuery: Equatable, Sendable {
         var weekday: Int?
         var nDays: Int?
         var nMonths: Int?
+        var year: Int?
 
         init(
             _ kind: PeriodKind, monthsAgo: Int? = nil, month: Int? = nil, day: Int? = nil,
-            weekday: Int? = nil, nDays: Int? = nil, nMonths: Int? = nil
+            weekday: Int? = nil, nDays: Int? = nil, nMonths: Int? = nil, year: Int? = nil
         ) {
             self.kind = kind
             self.monthsAgo = monthsAgo
@@ -48,6 +57,7 @@ struct RawQuery: Equatable, Sendable {
             self.weekday = weekday
             self.nDays = nDays
             self.nMonths = nMonths
+            self.year = year
         }
     }
 
@@ -82,6 +92,10 @@ struct RawQuery: Equatable, Sendable {
     var manualOnly: Bool?
     var limit: Int?
     var sort: Sort?
+    /// What the question's own words say cannot be answered (a stretch of time Reservoir cannot
+    /// read, a budget for last month, an amount it cannot place). Set by grounding; the validator
+    /// rejects with it before anything else.
+    var refusal: QueryRejection?
 
     init(
         intent: Intent,
@@ -99,7 +113,8 @@ struct RawQuery: Equatable, Sendable {
         pendingOnly: Bool? = nil,
         manualOnly: Bool? = nil,
         limit: Int? = nil,
-        sort: Sort? = nil
+        sort: Sort? = nil,
+        refusal: QueryRejection? = nil
     ) {
         self.intent = intent
         self.metric = metric
@@ -117,6 +132,7 @@ struct RawQuery: Equatable, Sendable {
         self.manualOnly = manualOnly
         self.limit = limit
         self.sort = sort
+        self.refusal = refusal
     }
 }
 

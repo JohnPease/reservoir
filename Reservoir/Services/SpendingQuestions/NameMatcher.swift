@@ -7,7 +7,7 @@ import Foundation
 enum NameMatcher {
     /// How the best match was found, strongest first. Only the strongest tier with any match counts.
     enum Kind: String, CaseIterable, Comparable, Sendable {
-        case exact, prefix, contains, synonym, fuzzy
+        case exact, prefix, contains, respelled, synonym, fuzzy
 
         private var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
         static func < (lhs: Kind, rhs: Kind) -> Bool { lhs.rank < rhs.rank }
@@ -38,6 +38,8 @@ enum NameMatcher {
     /// Containment ignores texts shorter than this ("a", "of").
     static let minimumContainsLength = 3
     static let maximumEditDistance = 2
+    /// The respelled tier ignores names shorter than this many letters.
+    static let minimumRespelledLength = 4
 
     /// The strongest matches for `text` among `candidates` (name, value), or nil when none match.
     /// Every candidate at the winning tier is returned, so "amazon" finds both "Amazon" and
@@ -53,6 +55,11 @@ enum NameMatcher {
         for kind in [Kind.exact, .prefix, .contains] {
             let found = prepared.filter { matches(kind, query: query, candidate: $0.normalized) }.map(\.match)
             if !found.isEmpty { return Matches(matches: unique(found), kind: kind) }
+        }
+        if letterCount(text) >= minimumRespelledLength {
+            let spelled = respelled(query)
+            let found = prepared.filter { respelled($0.normalized) == spelled }.map(\.match)
+            if !found.isEmpty { return Matches(matches: unique(found), kind: .respelled) }
         }
         if useSynonyms {
             for alias in synonyms[query] ?? [] where alias != query {
@@ -85,6 +92,28 @@ enum NameMatcher {
             .joined(separator: " ")
     }
 
+    /// Whether `asked` says more than `name`: it contains the whole name and something besides ("uber
+    /// eats" against "Uber").
+    static func isBroader(_ asked: String, than name: String) -> Bool {
+        let query = normalized(asked), candidate = normalized(name)
+        return query != candidate && !candidate.isEmpty && query.contains(candidate)
+    }
+
+    /// The letters and digits of `text`, not counting spaces.
+    static func letterCount(_ text: String) -> Int {
+        normalized(text).filter { $0 != " " }.count
+    }
+
+    /// How a name is said and how it is written meet: number words become digits, "and" and "&" go,
+    /// and the spaces go, so "seven eleven" and "7-Eleven" are both "711" and "door dash" is "doordash".
+    static func respelled(_ text: String) -> String {
+        normalized(text).split(separator: " ").compactMap { word -> String? in
+            let word = String(word)
+            if word == "and" { return nil }
+            return QuestionGrounding.numberWords[word].map(String.init) ?? word
+        }.joined()
+    }
+
     /// Levenshtein distance between two strings.
     static func editDistance(_ a: String, _ b: String) -> Int {
         let lhs = Array(a), rhs = Array(b)
@@ -108,7 +137,7 @@ enum NameMatcher {
         case .contains:
             query.count >= minimumContainsLength
                 && (candidate.contains(query) || (candidate.count >= minimumContainsLength + 1 && query.contains(candidate)))
-        case .synonym, .fuzzy: false
+        case .respelled, .synonym, .fuzzy: false
         }
     }
 

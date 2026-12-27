@@ -6,6 +6,8 @@ final class QueryValidatorTests: XCTestCase {
     private typealias P = RawQuery.Period
 
     private let dataset = Support.dataset()
+    /// The sample rows plus a first transaction on January 5, 2025, so periods back to then have data.
+    private let longHistory = Support.sampleRows + [Support.row(1, 5, 1, "Old", year: 2025)]
 
     private func date(_ month: Int, _ day: Int, year: Int = 2026, hour: Int = 0) -> Date {
         Support.date(year, month, day, hour: hour)
@@ -18,13 +20,13 @@ final class QueryValidatorTests: XCTestCase {
     private func request(_ raw: RawQuery, in dataset: SpendingDataset? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> QueryRequest {
         guard case .valid(let request) = validate(raw, in: dataset) else {
             XCTFail("expected a valid request", file: file, line: line)
-            throw XCTSkip("rejected")
+            throw UnexpectedShape("rejected")
         }
         return request
     }
 
     private func period(_ period: P, now: Date? = nil, calendar: Calendar = Support.utc, file: StaticString = #filePath, line: UInt = #line) throws -> ResolvedPeriod {
-        let data = Support.dataset(now: now ?? Support.now, calendar: calendar)
+        let data = Support.dataset(longHistory, now: now ?? Support.now, calendar: calendar)
         return try request(RawQuery(intent: .total, period: period), in: data, file: file, line: line).period
     }
 
@@ -141,33 +143,87 @@ final class QueryValidatorTests: XCTestCase {
     }
 
     func test_numbersOutsideTheirRangeAreMovedToTheEdge() throws {
-        let months = try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 99)))
+        let data = Support.dataset(longHistory)
+        let months = try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 99)), in: data)
         XCTAssertEqual(months.period.start, date(1, 1, year: 2025))
         XCTAssertTrue(months.clamps.contains(.numberLimited))
-        let days = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 500)))
-        XCTAssertEqual(days.period.start, date(9, 17), "90 days ending December 15")
-        XCTAssertTrue(days.clamps.contains(.numberLimited))
+        let days = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 120)), in: data)
+        XCTAssertEqual(days.period.start, date(8, 18), "120 days ending December 15 is 120 days, not 90")
+        XCTAssertFalse(days.clamps.contains(.numberLimited))
+        let year = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 365)), in: data)
+        XCTAssertEqual(year.period.start, date(12, 16, year: 2025), "365 days is valid")
+        XCTAssertFalse(year.clamps.contains(.numberLimited))
+        let past = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 900)), in: data)
+        XCTAssertTrue(past.clamps.contains(.numberLimited), "above 730 days it is moved to the edge, and said")
+        XCTAssertEqual(past.period.start, date(1, 1, year: 2025), "and the 24-month window cuts it")
         let none = try request(RawQuery(intent: .total, period: P(.lastNDays, nDays: 0)))
         XCTAssertEqual(none.period.start, date(12, 15))
     }
 
-    func test_aPeriodBeforeTheDataStartsRecordsWhereTheDataBegins() throws {
-        let request = try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 8)))
-        XCTAssertEqual(request.period.start, date(4, 1), "the period itself is unchanged")
+    func test_aPeriodThatStartsBeforeTheDataRecordsWhereTheDataBegins() throws {
+        let request = try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 6)))
+        XCTAssertEqual(request.period.start, date(6, 1), "the period itself is unchanged")
         XCTAssertTrue(request.clamps.contains(.startedAtEarliestData(date(6, 3))))
+    }
+
+    func test_aPeriodThatEndedBeforeTheDataStartsIsRefusedNotSaidToBeEmpty() {
+        XCTAssertEqual(validate(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 8))), .rejected(.beforeData(date(6, 3))))
+        XCTAssertEqual(validate(RawQuery(intent: .transactions, period: P(.namedMonth, month: 5))), .rejected(.beforeData(date(6, 3))))
+        XCTAssertEqual(validate(RawQuery(intent: .breakdown, period: P(.namedMonth, month: 5, year: 2026))), .rejected(.beforeData(date(6, 3))))
+        XCTAssertEqual(validate(RawQuery(intent: .total, period: P(.wholeYear, year: 2025))), .rejected(.beforeData(date(6, 3))))
+        XCTAssertEqual(validate(RawQuery(intent: .lastPurchase, period: P(.namedMonth, month: 5))), .rejected(.beforeData(date(6, 3))))
+        // The day the data starts is covered; nothing is refused until a period ends on or before it.
+        XCTAssertNoThrow(try request(RawQuery(intent: .total, period: P(.namedDay, month: 6, day: 3))))
+        XCTAssertEqual(validate(RawQuery(intent: .total, period: P(.namedDay, month: 6, day: 2))), .rejected(.beforeData(date(6, 3))))
+    }
+
+    func test_aLastPurchaseWithNoPeriodIsNotRefusedForTheData() throws {
+        let data = Support.dataset([Support.row(6, 3, 5, "Old Co", year: 2026)], now: Support.date(2026, 12, 15))
+        XCTAssertNoThrow(try request(RawQuery(intent: .lastPurchase, merchantText: "Old Co"), in: data))
+    }
+
+    func test_noDataAtAllKeepsTheOldBehaviourAndBudgetsAreNeverChecked() throws {
+        let empty = Support.dataset([])
+        XCTAssertNoThrow(try request(RawQuery(intent: .total, period: P(.namedMonth, month: 5)), in: empty))
+        XCTAssertNoThrow(try request(RawQuery(intent: .budget, period: P(.namedMonth, month: 5))))
+    }
+
+    func test_aPeriodBeforeTheWindowIsRefusedNotMovedToItsFirstDay() {
+        let old = Support.row(1, 5, 10, "Old", year: 2023)
+        let data = Support.dataset(Support.sampleRows + [old])
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, period: P(.namedDay, month: 2, day: 29, year: 2024)), in: data),
+            .rejected(.beforeWindow(date(1, 1, year: 2025)))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, period: P(.namedMonth, month: 12, year: 2024)), in: data),
+            .rejected(.beforeWindow(date(1, 1, year: 2025)))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, period: P(.wholeYear, year: 2023)), in: data),
+            .rejected(.beforeWindow(date(1, 1, year: 2025)))
+        )
+    }
+
+    func test_aPeriodPartlyBeforeTheWindowIsCutAndSaid() throws {
+        let old = Support.row(1, 5, 10, "Old", year: 2023)
+        let data = Support.dataset(Support.sampleRows + [old])
+        let request = try request(RawQuery(intent: .total, period: P(.wholeYear, year: 2025)), in: data)
+        XCTAssertEqual(request.period.start, date(1, 1, year: 2025), "2025 begins on the window's first day")
+        let last = try self.request(RawQuery(intent: .total, period: P(.lastNMonths, nMonths: 36)), in: data)
+        XCTAssertTrue(last.clamps.contains(.limitedTo24Months))
+        XCTAssertEqual(last.period.start, date(1, 1, year: 2025))
     }
 
     func test_aPeriodWithinTheDataRecordsNoClamp() throws {
         XCTAssertEqual(try request(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 1))).clamps, [])
     }
 
-    func test_aDateBeyondTwentyFourMonthsIsCutToTheWindow() throws {
-        let old = Support.row(1, 5, 10, "Old", year: 2023)
-        let data = Support.dataset(Support.sampleRows + [old])
-        let request = try request(RawQuery(intent: .total, period: P(.namedDay, month: 2, day: 29)), in: data)
-        XCTAssertTrue(request.clamps.contains(.limitedTo24Months))
-        XCTAssertEqual(request.period.start, date(1, 1, year: 2025))
-        XCTAssertTrue(request.period.isEmpty)
+    func test_aRefusalFromTheWordsComesBeforeAnythingElse() {
+        for refusal in [QueryRejection.unsupportedPeriod, .budgetScope, .unclearAmount, .futurePeriod] {
+            XCTAssertEqual(validate(RawQuery(intent: .total, merchantText: "Zzyzx", refusal: refusal)), .rejected(refusal))
+            XCTAssertEqual(validate(RawQuery(intent: .budget, refusal: refusal)), .rejected(refusal))
+        }
     }
 
     func test_minAndMaxAreSwappedWhenReversed() throws {

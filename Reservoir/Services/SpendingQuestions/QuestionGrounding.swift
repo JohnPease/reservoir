@@ -11,7 +11,7 @@ enum QuestionGrounding {
     private static let manualWords: Set<String> = ["manual", "manually", "cash"]
     private static let manualPhrases = ["by hand", "added myself"]
 
-    fileprivate static func words(_ question: String) -> [String] {
+    static func words(_ question: String) -> [String] {
         NameMatcher.normalized(question).split(separator: " ").map(String.init)
     }
 
@@ -46,14 +46,15 @@ enum QuestionGrounding {
     ]
 
     /// The month and day of an explicit calendar date in the question ("December 3rd", "the 3rd of
-    /// December", "12/3"), or nil. Relative words (yesterday, Tuesday, last month), a month alone
-    /// ("in December") and numbers that are not dates ("3 coffees") give nil, as does a date whose
-    /// text and detected value disagree. The system's date detector finds the candidates; the
-    /// month and day are read from its matched text.
-    static func explicitDay(in question: String, calendar: Calendar) -> (month: Int, day: Int)? {
+    /// December", "12/3"), with its year when it states one ("December 3rd, 2025", "12/3/25"), or
+    /// nil. Relative words (yesterday, Tuesday, last month), a month alone ("in December") and
+    /// numbers that are not dates ("3 coffees") give nil, as does a date whose text and detected
+    /// value disagree. The system's date detector finds the candidates; the month, day and year are
+    /// read from its matched text.
+    static func explicitDay(in question: String, calendar: Calendar) -> (month: Int, day: Int, year: Int?)? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
         let whole = NSRange(question.startIndex..., in: question)
-        var found: (month: Int, day: Int)?
+        var found: (month: Int, day: Int, year: Int?)?
         for match in detector.matches(in: question, range: whole) {
             guard let range = Range(match.range, in: question), let date = match.date,
                   let parsed = monthAndDay(inText: String(question[range])) else { continue }
@@ -61,18 +62,25 @@ enum QuestionGrounding {
             detectedCalendar.timeZone = match.timeZone ?? calendar.timeZone
             let parts = detectedCalendar.dateComponents([.month, .day], from: date)
             guard parts.month == parsed.month, parts.day == parsed.day else { return nil }
-            if let found, found != parsed { return nil }
-            found = parsed
+            let candidate = (month: parsed.month, day: parsed.day, year: year(inText: String(question[range])))
+            if let found, found != candidate { return nil }
+            found = candidate
         }
         return found
+    }
+
+    /// The year a date's text states: "2025" in "December 3rd, 2025" and the "25" of "12/3/25".
+    static func year(inText text: String) -> Int? {
+        let tokens = QuestionTokens.split(text)
+        return tokens.lazy.compactMap { $0.slashDate?.year ?? $0.yearNumber }.first
     }
 
     /// Month and day from text such as "December 3rd", "3rd of Dec" or "12/3".
     static func monthAndDay(inText text: String) -> (month: Int, day: Int)? {
         let lower = text.lowercased()
-        if let slash = lower.range(of: #"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])"#, options: .regularExpression) {
+        if let slash = lower.range(of: #"(?<![\d/])(\d{1,2})/(\d{1,2})(?:/\d{2}|/\d{4})?(?![\d/])"#, options: .regularExpression) {
             let parts = lower[slash].split(separator: "/").compactMap { Int($0) }
-            if parts.count == 2, (1...12).contains(parts[0]), (1...31).contains(parts[1]) { return (parts[0], parts[1]) }
+            if parts.count >= 2, (1...12).contains(parts[0]), (1...31).contains(parts[1]) { return (parts[0], parts[1]) }
             return nil
         }
         let tokens = lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
@@ -116,7 +124,7 @@ extension QuestionGrounding {
     ]
     private static let averageWords: Set<String> = ["average", "avg", "averages", "typical"]
 
-    private static let numberWords: [String: Int] = [
+    static let numberWords: [String: Int] = [
         "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
         "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
         "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
@@ -142,59 +150,90 @@ extension QuestionGrounding {
         "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
     ]
 
-    private static let months: [(month: Int, names: [String])] = [
+    static let months: [(month: Int, names: [String])] = [
         (1, ["january", "jan"]), (2, ["february", "feb"]), (3, ["march", "mar"]), (4, ["april", "apr"]),
         (5, ["may"]), (6, ["june", "jun"]), (7, ["july", "jul"]), (8, ["august", "aug"]),
         (9, ["september", "sept", "sep"]), (10, ["october", "oct"]), (11, ["november", "nov"]), (12, ["december", "dec"]),
     ]
     /// Month names that are also ordinary words: counted only when capitalised after the first word.
-    private static let ambiguousMonths: Set<String> = ["may", "march", "mar"]
+    static let ambiguousMonths: Set<String> = ["may", "march", "mar"]
 
     private static func padded(_ question: String) -> String { " " + NameMatcher.normalized(question) + " " }
 
-    private static func hasPhrase(_ question: String, _ phrases: [String]) -> Bool {
+    static func hasPhrase(_ question: String, _ phrases: [String]) -> Bool {
         let text = padded(question)
         return phrases.contains { text.contains(" \($0) ") }
     }
 
-    private static func hasWord(_ question: String, _ wanted: Set<String>) -> Bool {
+    static func hasWord(_ question: String, _ wanted: Set<String>) -> Bool {
         !wanted.isDisjoint(with: words(question))
     }
 
     /// The months a question names, in order of mention, each once. "May" and "March" count only
-    /// when capitalised after the first word, so "may I spend" and "march" the verb do not.
+    /// when capitalised after the first word (or followed by a year), so "may I spend" and "march"
+    /// the verb do not.
     static func monthsMentioned(_ question: String) -> [Int] {
-        let tokens = question.split(whereSeparator: { !$0.isLetter }).map(String.init)
         var found: [Int] = []
-        for (index, token) in tokens.enumerated() {
-            let lower = token.lowercased()
-            guard let month = months.first(where: { $0.names.contains(lower) })?.month else { continue }
-            if ambiguousMonths.contains(lower), index == 0 || !(token.first?.isUppercase ?? false) { continue }
-            if !found.contains(month) { found.append(month) }
+        for (_, month) in QuestionPeriod.monthTokens(QuestionTokens.split(question)) where !found.contains(month) {
+            found.append(month)
         }
         return found
     }
 
+    private static let dayPatternPhrases = [
+        "half of the month", "first half", "second half", "early or late in the month", "start or end of the month",
+        "week of the month", "weeks of the month", "day of the month", "days of the month",
+    ]
+
+    /// Whether the words ask which half, week, day of the month or day of the week spending peaks.
+    static func impliesDayPattern(_ question: String) -> Bool {
+        let wantsWeekday = hasPhrase(question, ["day of the week", "days of the week", "weekday", "weekdays"])
+            && hasWord(question, superlativeWords) && !hasWord(question, splitWords.subtracting(["which"]))
+        return hasPhrase(question, dayPatternPhrases) || wantsWeekday
+    }
+
     /// Fixes the shape of a grounded form with rules the question's words settle, whatever the model
-    /// chose: split words and counts, averages, two named months, day patterns, card splits,
-    /// bills versus everyday, a charge with an amount, and "what do I pay for X". `periodFromDate`
-    /// is true when an explicit date already set the period.
-    static func refine(_ input: RawQuery, question: String, periodFromDate: Bool) -> RawQuery {
+    /// chose: the time and amounts the words state, what a budget question may ask, the measure,
+    /// split words and counts, two named months, day patterns, card splits, bills versus everyday, a
+    /// charge with an amount, "what do I pay for X", and a name the question puts in a slot the model
+    /// left empty. What the words say cannot be answered is set as `refusal`. `periodFromDate` is
+    /// true when an explicit date already set the period; `now` and `calendar` are the dataset's
+    /// clock, so "last year" is a year.
+    static func refine(_ input: RawQuery, question: String, periodFromDate: Bool, now: Date, calendar: Calendar) -> RawQuery {
         var raw = input
         if asksForAnAction(question) {
             raw.intent = .unsupported
             return raw
         }
-        let answersNothingElse = raw.intent == .budget || raw.intent == .unsupported
-        guard !answersNothingElse else { return raw }
+        if raw.intent == .unsupported { return raw }
+        if raw.intent == .budget { return refineBudget(raw, question: question, now: now, calendar: calendar) }
+
+        var periodIsFixed = periodFromDate
+        switch QuestionPeriod.read(question, intent: raw.intent, now: now, calendar: calendar) {
+        case .none:
+            break
+        case .refusal(let refusal):
+            raw.refusal = refusal
+            return raw
+        case .period(let period, let compare):
+            raw.period = period
+            if let compare { raw.comparePeriod = compare }
+            periodIsFixed = true
+        }
+        switch QuestionAmounts.read(question) {
+        case .unclear:
+            raw.refusal = .unclearAmount
+            return raw
+        case .amounts(let amounts):
+            raw.approximateAmount = amounts.about
+            raw.minAmount = amounts.min
+            raw.maxAmount = amounts.max
+        }
+        raw.metric = measure(raw.metric, intent: raw.intent, question: question)
         let hasSplitWord = hasWord(question, splitWords)
 
         // Day patterns: "which half", "week of the month", "day of the week ... most".
-        let wantsWeekday = hasPhrase(question, ["day of the week", "days of the week", "weekday", "weekdays"])
-            && hasWord(question, superlativeWords) && !hasWord(question, splitWords.subtracting(["which"]))
-        let dayPhrases = ["half of the month", "first half", "second half", "early or late in the month", "start or end of the month",
-                          "week of the month", "weeks of the month", "day of the month", "days of the month"]
-        if raw.intent != .lastPurchase, raw.intent != .dayPattern, hasPhrase(question, dayPhrases) || wantsWeekday {
+        if raw.intent != .lastPurchase, raw.intent != .dayPattern, impliesDayPattern(question) {
             raw.intent = .dayPattern
         }
         if raw.intent == .dayPattern, !raw.groupBy.contains(where: QueryValidator.timeDimensions.contains) {
@@ -246,8 +285,6 @@ extension QuestionGrounding {
             raw.groupBy = []
         }
 
-        if hasWord(question, averageWords) { raw.metric = .average }
-
         // "The five biggest purchases", "top 10 charges": a counted list.
         if let count = countedList(question) {
             raw.limit = count
@@ -261,21 +298,22 @@ extension QuestionGrounding {
         }
 
         // "The last 7 days" is the days just gone, not last calendar week.
-        if !periodFromDate, let days = lastNDays(question) {
+        if !periodIsFixed, let days = lastNDays(question) {
             raw.period = RawQuery.Period(.lastNDays, nDays: days)
         }
 
-        if !periodFromDate { applyMonthRange(to: &raw, question: question) }
+        applyMonthRange(to: &raw, question: question, periodIsFixed: periodIsFixed)
 
         // Two named months compared: first mentioned is the period.
         let named = monthsMentioned(question)
-        if raw.intent == .compare, named.count == 2, !periodFromDate, !hasWord(question, partOfMonthWords) {
+        if raw.intent == .compare, named.count == 2, !periodIsFixed, !hasWord(question, partOfMonthWords) {
             raw.period = RawQuery.Period(.namedMonth, month: named[0])
             raw.comparePeriod = RawQuery.Period(.namedMonth, month: named[1])
         }
 
-        // "That $84 charge" is a list of transactions.
-        if raw.approximateAmount != nil, raw.intent == .lastPurchase || raw.intent == .total, hasWord(question, chargeWords) {
+        // "That $84 charge" is a list of transactions; "how many $20 charges" stays a count.
+        if raw.approximateAmount != nil, raw.intent == .lastPurchase || raw.intent == .total, raw.metric != .count,
+           hasWord(question, chargeWords) {
             raw.intent = .transactions
         }
 
@@ -286,7 +324,48 @@ extension QuestionGrounding {
             raw.intent = .lastPurchase
             raw.period = nil
         }
+        QuestionNames.fillSlot(of: &raw, question: question)
         return raw
+    }
+
+    /// A budget question: only this month's overall budget exists, so any other time or a named
+    /// category, store or account cannot be answered. The model's own period is ignored; the words decide.
+    private static func refineBudget(_ input: RawQuery, question: String, now: Date, calendar: Calendar) -> RawQuery {
+        var raw = input
+        raw.period = nil
+        raw.comparePeriod = nil
+        if QuestionPeriod.namesOtherThanThisMonth(question, now: now, calendar: calendar) {
+            raw.refusal = .budgetScope
+        } else if raw.merchantText == nil, raw.categoryText == nil, raw.accountText == nil {
+            raw.merchantText = QuestionNames.budgetSubject(in: question)
+        }
+        return raw
+    }
+
+    private static let countWords: Set<String> = ["count", "counts", "times", "often", "frequently", "visit", "visits", "visited"]
+    private static let countPhrases = ["how many", "number of"]
+    private static let smallestWords: Set<String> = ["least", "smallest", "lowest", "cheapest"]
+
+    /// The measure the words ask for: how many, an average, the smallest; nil when they ask for none.
+    static func askedMeasure(_ question: String) -> RawQuery.Metric? {
+        if hasWord(question, averageWords) { return .average }
+        if hasWord(question, countWords) || hasPhrase(question, countPhrases) { return .count }
+        // "At least $50" is a limit, not a ranking.
+        let ranking = question.replacingOccurrences(of: "at least", with: "", options: .caseInsensitive)
+        return hasWord(ranking, smallestWords) ? .smallest : nil
+    }
+
+    /// The model's metric kept only when the words ask for it; the words alone set it too (a split by
+    /// "most often" is a count whatever the form said). Anything else is a sum, so a measure the
+    /// question never asked for cannot change the answer. "Largest" is harmless in a breakdown or
+    /// comparison, which only sum.
+    static func measure(_ modelMetric: RawQuery.Metric?, intent: RawQuery.Intent, question: String) -> RawQuery.Metric? {
+        if let asked = askedMeasure(question) { return asked }
+        switch modelMetric {
+        case .count, .average, .smallest: return .sum
+        case .largest: return intent == .breakdown || intent == .compare ? .sum : .largest
+        case .sum, nil: return modelMetric
+        }
     }
 
     /// A request to do something ("send twenty dollars to Alex", "set a reminder") rather than ask
@@ -344,12 +423,13 @@ extension QuestionGrounding {
     /// The months a question with no number still means: six.
     static let defaultTrendMonths = 6
 
-    /// N from "over 6 months", "the last six months", "the past few months", "last couple of months";
-    /// nil for "6 months ago", "in 6 months", "the first six months", "last month" and for a single month.
-    /// Not clamped: the resolver does that, so the note is spoken.
+    /// N from "over 6 months", "the last six months", "the past few months", "last couple of months",
+    /// "the past two years" (24) and "the past year" (12); nil for "6 months ago", "in 6 months",
+    /// "the first six months", "last month", "last year" on its own (that is the calendar year just
+    /// gone) and for a single month. Not clamped: the resolver does that, so the note is spoken.
     static func lastNMonths(_ question: String) -> Int? {
         let tokens = words(question)
-        for (index, token) in tokens.enumerated() where token == "months" {
+        for (index, token) in tokens.enumerated() where token == "months" || token == "years" {
             if tokens.indices.contains(index + 1), tokens[index + 1] == "ago" { continue }
             var numberIndex = index - 1
             var value: Int?
@@ -360,33 +440,47 @@ extension QuestionGrounding {
                 let word = tokens[numberIndex]
                 value = Int(word) ?? numberWords[word] ?? (word == "few" ? 3 : word == "couple" ? 2 : nil)
             }
-            guard let count = value, count >= 2, numberIndex >= 1 else { continue }
+            guard let count = value, count >= (token == "years" ? 1 : 2), numberIndex >= 1 else { continue }
             var leader = numberIndex - 1
             if ["the", "a"].contains(tokens[leader]), leader >= 1 { leader -= 1 }
-            if rangeLeaders.contains(tokens[leader]) { return count }
+            if rangeLeaders.contains(tokens[leader]) { return count * (token == "years" ? 12 : 1) }
+        }
+        for index in tokens.indices where tokens[index] == "year" && index >= 1 {
+            let isPast = tokens[index - 1] == "past" || (tokens[index - 1] == "last" && index >= 2 && tokens[index - 2] == "the")
+            if isPast { return 12 }
         }
         return nil
     }
 
-    /// "Over the last 6 months", "month by month": the period becomes a month range, and a question about
-    /// how spending changed becomes a month-by-month breakdown. Leaves a real two-range comparison
-    /// ("this month against the six before") and a category split alone.
-    private static func applyMonthRange(to raw: inout RawQuery, question: String) {
+    /// Whether `period` is a run of whole months a month-by-month answer can show: the months just
+    /// gone, a calendar year, or everything since the 1st of a month.
+    private static func isMonthRange(_ period: RawQuery.Period?) -> Bool {
+        guard let period else { return false }
+        return period.kind == .lastNMonths || period.kind == .wholeYear || (period.kind == .sinceDay && period.day == 1)
+    }
+
+    /// "Over the last 6 months", "this year", "month by month": the period becomes a month range when
+    /// the words name one, and a question about how spending changed becomes a month-by-month
+    /// breakdown over it. Leaves a real two-range comparison ("this month against the six before")
+    /// and a category split alone. A question with no period at all gets the last six months.
+    private static func applyMonthRange(to raw: inout RawQuery, question: String, periodIsFixed: Bool) {
         let shapes: [RawQuery.Intent] = [.total, .breakdown, .compare]
-        let months = lastNMonths(question)
+        let months = periodIsFixed ? nil : lastNMonths(question)
         if let months { raw.period = RawQuery.Period(.lastNMonths, nMonths: months) }
 
         let hasTrend = hasWord(question, trendWords) || hasPhrase(question, trendPhrases)
         let asksWhichMonth = hasPhrase(question, ["which month", "what month"])
         var isTrend = false
-        if months != nil {
+        if months != nil || (periodIsFixed && isMonthRange(raw.period)) {
             let against = raw.intent == .compare && hasWord(question, againstWords)
             let otherSplit = raw.groupBy.contains { $0 != .month } && hasWord(question, splitWords)
                 && !hasPhrase(question, monthUnitPhrases)
+            // Two named ranges ("2025 against 2024") are a comparison, not a trend.
+            let compared = raw.comparePeriod != nil && months == nil
             isTrend = shapes.contains(raw.intent) && raw.metric != .count
-                && (hasTrend || raw.groupBy.contains(.month) || raw.intent == .compare)
-                && !against && !otherSplit
-        } else if hasPhrase(question, ["month by month", "by month", "which month", "what month"]),
+                && (hasTrend || raw.groupBy.contains(.month) || (raw.intent == .compare && months != nil))
+                && !against && !otherSplit && !compared
+        } else if !periodIsFixed, hasPhrase(question, ["month by month", "by month", "which month", "what month"]),
                   (shapes + [.dayPattern]).contains(raw.intent), monthsMentioned(question).isEmpty,
                   raw.period == nil || raw.period?.kind == .thisMonth {
             raw.period = RawQuery.Period(.lastNMonths, nMonths: defaultTrendMonths)
@@ -399,11 +493,14 @@ extension QuestionGrounding {
         if asksWhichMonth, raw.metric == .largest || raw.metric == .smallest { raw.metric = nil }
     }
 
-    /// N from "last N days", "past N days" or "previous N days", clamped to 1 to 90.
+    /// N from "last N days", "past N days" or "previous N days", and 7 N from "last N weeks".
+    /// Not clamped: the resolver does that, so the note is spoken.
     static func lastNDays(_ question: String) -> Int? {
         let tokens = words(question)
-        for index in tokens.indices.dropLast(2) where ["last", "past", "previous"].contains(tokens[index]) && tokens[index + 2] == "days" {
-            if let value = Int(tokens[index + 1]) ?? numberWords[tokens[index + 1]], value > 0 { return min(value, 90) }
+        for index in tokens.indices.dropLast(2) where ["last", "past", "previous"].contains(tokens[index]) {
+            let unit = tokens[index + 2]
+            guard unit == "days" || unit == "weeks" else { continue }
+            if let value = Int(tokens[index + 1]) ?? numberWords[tokens[index + 1]], value > 0 { return value * (unit == "weeks" ? 7 : 1) }
         }
         return nil
     }
