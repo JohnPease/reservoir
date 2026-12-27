@@ -117,7 +117,11 @@ enum AnswerVisualBuilder {
             // From the rounded months, so the headline agrees with the two figures the answer speaks.
             let difference = WholeDifference.between(last.amount, first.amount)
             headline = difference.map { "\($0.isUp ? "Up" : "Down") \(AnswerTemplates.whole($0.amount))" } ?? "No change"
-            sub = "\(phrase.monthName(first.start)) to \(phrase.monthName(last.start)). \(AnswerTemplates.whole(trend.total)) in \(trend.months.count) months"
+            // A year in either name makes the line long: abbreviate both so it fits on one line.
+            let showsYear = !phrase.isInCurrentYear(first.start) || !phrase.isInCurrentYear(last.start)
+            let from = showsYear ? phrase.shortMonthName(first.start) : phrase.monthName(first.start)
+            let to = showsYear ? phrase.shortMonthName(last.start) : phrase.monthName(last.start)
+            sub = "\(from) to \(to). \(AnswerTemplates.whole(trend.total)) in \(trend.months.count) months"
         } else {
             headline = AnswerTemplates.whole(trend.total)
             sub = "in total"

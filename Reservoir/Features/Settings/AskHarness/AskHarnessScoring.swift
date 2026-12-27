@@ -45,8 +45,9 @@ struct HarnessOutcome: Identifiable {
     var schemaTokens: Int?
     var instructionTokens: Int?
     /// Field names where the validated request differs from the expectation; nil when the model
-    /// gave no form or the validator rejected it (see `endToEndRejected`). Field names only:
-    /// nothing resolved from the store is kept.
+    /// gave no form. A question the validator refused is `["rejected"]` unless the fixture expects
+    /// that refusal (`HarnessFixture.endToEndRejection`). Field names only: nothing resolved from
+    /// the store is kept.
     var endToEndDifferences: [String]?
     var passed: Bool { failure == nil && differences.isEmpty }
     /// Whether the question would have been answered as expected after the app's own validation.

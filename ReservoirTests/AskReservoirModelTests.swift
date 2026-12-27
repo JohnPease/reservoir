@@ -299,8 +299,11 @@ final class AskReservoirModelTests: XCTestCase {
 
     func test_prewarmingKeepsASessionForTheNextQuestion() {
         let service = Service(datasetProvider: { nil })
+        XCTAssertFalse(service.hasWarmSession)
         service.prewarm()
+        XCTAssertTrue(service.hasWarmSession)
         service.prewarm()
+        XCTAssertTrue(service.hasWarmSession, "a second prewarm keeps the one session")
     }
 
     func test_registrationHandsTheIntentAnAnswerer() async throws {
@@ -309,5 +312,12 @@ final class AskReservoirModelTests: XCTestCase {
         let fallback = ModelContainerFactory.Result(container: container, isPersistent: false)
         let stack = await MainActor.run { AppDataStack(makeContainer: { _ in fallback }, canDiscardStore: { false }) }
         await MainActor.run { SpendingAnswerRegistration.register(stack: stack, in: AppDependencyManager()) }
+        // The answerer registered reads this stack's store; a degraded (in-memory) one answers with the
+        // fixed line instead of an empty history, and never reaches the model for a follow-up.
+        let answerer = await MainActor.run { SpendingAnswerRegistration.makeAnswerer(stack: stack) }
+        let dataset = SpendingTestSupport.dataset()
+        guard case .valid(let request) = QueryValidator.validate(RawQuery(intent: .total), in: dataset) else { return XCTFail("rejected") }
+        let answer = await answerer.answer(.byCategory, to: request)
+        XCTAssertEqual(answer, AnswerTemplates.storeUnavailable)
     }
 }

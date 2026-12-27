@@ -303,7 +303,7 @@ final class YearAndSincePeriodTests: XCTestCase {
         XCTAssertEqual(answer.card.title, "2025")
         guard case .trend(let card)? = answer.card.visual else { return XCTFail() }
         XCTAssertEqual(card.title, "2025")
-        XCTAssertEqual(card.sub, "February 2025 to December 2025. $780 in 12 months", "January is only part of a month: the data starts on the 2nd")
+        XCTAssertEqual(card.sub, "Feb 2025 to Dec 2025. $780 in 12 months", "January is only part of a month: the data starts on the 2nd")
     }
 
     func test_sinceTheFirstOfAMonthIsATrendAndSinceAnotherDayIsNot() throws {
@@ -340,6 +340,23 @@ final class YearAndSincePeriodTests: XCTestCase {
         let result = SpendingQueryExecutor.execute(request, in: data)
         let context = AnswerTemplates.answer(for: result, request: request, dataset: data).context
         XCTAssertEqual(context?.route, .categories(month: .init(containing: Support.date(2026, 6, 20), calendar: Support.utc)))
+    }
+
+    func test_aPurchaseListNamesItsPeriodInItsTitle() throws {
+        let data = Support.dataset(Support.sampleRows + [Support.row(1, 5, 1, "Old", year: 2025), Support.row(10, 5, 12, "Fall Co", year: 2025)])
+        func title(_ period: P) throws -> String {
+            guard case .valid(let request) = QueryValidator.validate(RawQuery(intent: .transactions, period: period, limit: 3), in: data) else {
+                throw UnexpectedShape("rejected")
+            }
+            let answer = AnswerTemplates.answer(for: SpendingQueryExecutor.execute(request, in: data), request: request, dataset: data)
+            guard case .purchases(let card)? = answer.card.visual else { throw UnexpectedShape("no purchases card") }
+            return card.title
+        }
+        XCTAssertEqual(try title(P(.sinceDay, month: 12, day: 3)), "Biggest purchases, since December 3")
+        XCTAssertEqual(try title(P(.wholeYear, year: 2026)), "Biggest purchases, this year so far")
+        XCTAssertEqual(try title(P(.weekOfDay, month: 12, day: 7)), "Biggest purchases, week of December 6")
+        XCTAssertEqual(try title(P(.sinceWeekday, weekday: 7)), "Biggest purchases, since Saturday, December 12")
+        XCTAssertEqual(try title(P(.namedMonth, month: 10, year: 2025)), "Purchase, October 2025")
     }
 
     func test_wholeYearTotalsAndPhrasing() throws {

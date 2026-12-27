@@ -144,6 +144,12 @@ struct PeriodPhrase {
         return isThisYear(date) ? name : name + ", " + yearName(date)
     }
 
+    /// "Jan", or "Jan 2025" when it is not this year: for a line with little room.
+    func shortMonthName(_ date: Date) -> String {
+        let name = BudgetSummaryCalculator.formatted(date, "MMM", calendar: calendar)
+        return isThisYear(date) ? name : name + " " + yearName(date)
+    }
+
     /// Whether `date` falls in the year of `now`.
     func isInCurrentYear(_ date: Date) -> Bool { isThisYear(date) }
 
