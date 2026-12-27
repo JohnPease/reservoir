@@ -105,6 +105,9 @@ final class LiveSpendingAnswerService: SpendingAnswering {
         return AnswerTemplates.answer(for: result, request: next, dataset: dataset)
     }
 
+    /// Whether a prewarmed session is waiting for the next question.
+    var hasWarmSession: Bool { cache.withLock { $0.warmSession != nil } }
+
     /// Starts loading the model so the first question does not pay for it. The session it makes
     /// is used by the next `run`.
     func prewarm() {
@@ -169,13 +172,25 @@ final class LiveSpendingAnswerService: SpendingAnswering {
             trace.instructionTokens = await instructionTokens(model)
         }
 
+        let (raw, validation) = Self.conclude(spec, question: question, dataset: dataset, into: &trace)
+        trace.timings.total = clock.now - started
+        log(trace, rawSummary: SpendingQueryLog.summary(raw), validation: validation)
+        return trace
+    }
+
+    /// Everything after the model: the form checked against the question's words, validated against
+    /// the data, run, and worded. Pure, so tests run exactly what the phone runs.
+    @discardableResult
+    static func conclude(
+        _ spec: QuerySpec, question: String, dataset: SpendingDataset, into trace: inout SpendingAnswerTrace
+    ) -> (raw: RawQuery, validation: QueryValidation) {
         let (raw, periodFromDate) = spec.grounded(question: question, now: dataset.now, calendar: dataset.calendar)
         trace.periodFromDate = periodFromDate
         trace.raw = raw
         let validation = QueryValidator.validate(raw, in: dataset)
         trace.validation = validation
 
-        let executeStart = clock.now
+        let executeStart = ContinuousClock.now
         switch validation {
         case .rejected(let rejection):
             trace.answer = AnswerTemplates.rejection(rejection, calendar: dataset.calendar)
@@ -184,10 +199,8 @@ final class LiveSpendingAnswerService: SpendingAnswering {
             trace.result = result
             trace.answer = AnswerTemplates.answer(for: result, request: request, dataset: dataset)
         }
-        trace.timings.execute = clock.now - executeStart
-        trace.timings.total = clock.now - started
-        log(trace, rawSummary: SpendingQueryLog.summary(raw), validation: validation)
-        return trace
+        trace.timings.execute = ContinuousClock.now - executeStart
+        return (raw, validation)
     }
 
     // MARK: - Pieces

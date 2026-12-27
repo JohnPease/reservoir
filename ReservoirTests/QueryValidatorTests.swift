@@ -434,6 +434,53 @@ final class QueryValidatorTests: XCTestCase {
         )
     }
 
+    // MARK: Spoken names and widened names
+
+    private var storeData: SpendingDataset {
+        Support.dataset([
+            Support.row(12, 3, 9, "7-Eleven", category: "GENERAL_MERCHANDISE"), Support.row(12, 4, 30, "DoorDash"),
+            Support.row(12, 5, 18, "Uber", category: "TRANSPORTATION"), Support.row(12, 6, 45, "Whole Foods Market", detailed: "FOOD_AND_DRINK_GROCERIES"),
+        ])
+    }
+
+    func test_aSpokenNameMatchesTheWrittenOne() throws {
+        for (said, written) in [("seven eleven", "7-Eleven"), ("7 eleven", "7-Eleven"), ("door dash", "DoorDash"), ("Door Dash", "DoorDash")] {
+            let filters = try request(RawQuery(intent: .total, merchantText: said), in: storeData).filters
+            XCTAssertEqual(filters.merchants, [written], said)
+            XCTAssertEqual(filters.merchantMatch, said == "7 eleven" ? .exact : .respelled, said)
+        }
+        XCTAssertEqual(validate(RawQuery(intent: .total, merchantText: "seven twelve"), in: storeData), .rejected(.nameNotFound(.merchant, text: "seven twelve")))
+    }
+
+    func test_aMerchantFoundOnlyInsideTheAskedNameIsSaidToBeWidened() throws {
+        let uber = try request(RawQuery(intent: .total, merchantText: "Uber Eats"), in: storeData)
+        XCTAssertEqual(uber.filters.merchants, ["Uber"])
+        XCTAssertEqual(uber.filters.merchantMatch, .contains)
+        XCTAssertTrue(uber.clamps.contains(.nameBroadened(asked: "Uber Eats", used: "Uber")), "\(uber.clamps)")
+        // The other way round (the asked name inside the store's) is just a short way of saying it.
+        for asked in ["Whole Foods", "whole", "foods market"] {
+            let found = try request(RawQuery(intent: .total, merchantText: asked), in: storeData)
+            XCTAssertEqual(found.filters.merchants, ["Whole Foods Market"], asked)
+            XCTAssertFalse(found.clamps.contains { if case .nameBroadened = $0 { true } else { false } }, asked)
+        }
+        let exact = Support.dataset(storeData.rows + [Support.row(12, 7, 25, "Uber Eats")])
+        XCTAssertFalse(try request(RawQuery(intent: .total, merchantText: "Uber Eats"), in: exact).clamps.contains { if case .nameBroadened = $0 { true } else { false } })
+        // A category word the model put in the merchant field that is found as a merchant inside it is widened too.
+        let moved = try request(RawQuery(intent: .total, categoryText: "Uber Eats"), in: storeData)
+        XCTAssertTrue(moved.clamps.contains(.nameBroadened(asked: "Uber Eats", used: "Uber")))
+    }
+
+    func test_aBudgetNamingSomethingInTheDataIsRefusedAndOneNamingNothingIsNot() {
+        XCTAssertEqual(validate(RawQuery(intent: .budget, merchantText: "Whole Foods")), .rejected(.budgetScope))
+        XCTAssertEqual(validate(RawQuery(intent: .budget, categoryText: "groceries")), .rejected(.budgetScope))
+        XCTAssertEqual(validate(RawQuery(intent: .budget, accountText: "Chase")), .rejected(.budgetScope))
+        XCTAssertEqual(validate(RawQuery(intent: .budget, merchantText: "coffee")), .rejected(.budgetScope), "a category word in the merchant field")
+        XCTAssertEqual(validate(RawQuery(intent: .budget, merchantText: "seven eleven"), in: storeData), .rejected(.budgetScope))
+        for text in ["monthly", "the month", "overall"] {
+            guard case .valid = validate(RawQuery(intent: .budget, merchantText: text)) else { return XCTFail(text) }
+        }
+    }
+
     // MARK: Accounts by bank, official name and last four digits
 
     private var bankDataset: SpendingDataset {

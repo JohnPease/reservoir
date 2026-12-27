@@ -490,7 +490,8 @@ extension QuestionGrounding {
         raw.intent = .breakdown
         raw.groupBy = [.month]
         raw.comparePeriod = nil
-        if asksWhichMonth, raw.metric == .largest || raw.metric == .smallest { raw.metric = nil }
+        // "Largest" is harmless in a breakdown, and "which month ... the least" asks for the months themselves.
+        if raw.metric == .largest || (asksWhichMonth && raw.metric == .smallest) { raw.metric = nil }
     }
 
     /// N from "last N days", "past N days" or "previous N days", and 7 N from "last N weeks".

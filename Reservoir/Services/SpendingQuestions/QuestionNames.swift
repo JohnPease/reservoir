@@ -28,7 +28,7 @@ enum QuestionNames {
         is are was were be been being am do does did doing done have has had having can could will would should shall may might
         must get gets got go goes going went gone make makes made making take takes took taken buy buys bought pay pays paid
         spend spends spent spending cost costs costing show shows list lists tell see look looks use uses used using put come
-        came give gave eat eats ate drink find found compare compared comparing change changed changing stay stayed leave left
+        came give gave eat ate drink find found compare compared comparing change changed changing stay stayed leave left
         track happen happened happening know think want need try add set run call say said mean means meant
         and or but so if than then as of in on at by for with to from into onto over under about around between during since
         until till through after before above below up down out off per via vs versus
@@ -38,19 +38,23 @@ enum QuestionNames {
         monthly yearly annually ytd date far already yet still ever never often always usually normally typically
         expense expenses money total totals purchase purchases transaction transactions charge charges payment payments bill
         bills budget budgets average avg typical amount amounts figure figures sum balance activity stuff things thing items
-        item overall whole entire remaining available extra
+        item overall whole entire remaining available extra everything anything something nothing else
         card cards account accounts credit debit bank banks
         big bigger biggest large larger largest small smaller smallest top high higher highest low lower lowest cheap cheapest
         expensive priciest pricey very really pretty quite just only also even too not yes okay ok please thanks maybe
         recurring fixed variable everyday discretionary subscription subscriptions pending manual manually hand
         category categories merchant merchants store stores shop shops place places spot spots vendor vendors kind type sort way
         dollars dollar bucks buck cents usd hundred thousand grand
-        order orders trip trips visit visits time times
+        order orders trip trips visit visits time times statement statements cycle period balance paycheck income salary
         """.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init))
 
+    /// An ordinary word, unless it is capitalised: after "at" or "from", "Whole Foods" and "Uber Eats" are
+    /// names even though "whole" and "eats" are ordinary words. Months and weekdays are always ordinary.
     private static func isOrdinary(_ token: QuestionToken) -> Bool {
-        ordinary.contains(token.text) || QuestionPeriod.weekdays[token.text] != nil
-            || QuestionGrounding.months.contains { $0.names.contains(token.text) && !QuestionGrounding.ambiguousMonths.contains($0.names[0]) }
+        let word = token.stem
+        if ordinary.contains(word), !token.isCapitalised || word == "i" { return true }
+        return QuestionPeriod.weekdays[word] != nil
+            || QuestionGrounding.months.contains { $0.names.contains(word) && !QuestionGrounding.ambiguousMonths.contains($0.names[0]) }
     }
 
     // MARK: - Slots
@@ -96,19 +100,32 @@ enum QuestionNames {
         return tokens.indices.contains(next) && numberUnits.contains(tokens[next].text)
     }
 
-    /// The name a budget question puts on the budget ("budget for groceries", "my grocery budget", "left
-    /// for gas"); looked up in the data, and ignored when it matches nothing ("my monthly budget").
+    /// The name a budget question puts on the budget: "budget for groceries", "left for gas", "my grocery
+    /// budget". Looked up in the data by the validator, and ignored when it matches nothing ("my monthly
+    /// budget", "budget for the month").
     static func budgetSubject(in question: String) -> String? {
-        if let named = slot(in: question) { return named }
         let tokens = QuestionTokens.split(question)
-        guard let index = tokens.firstIndex(where: { ["budget", "budgets"].contains($0.text) }) else { return nil }
-        var words: [QuestionToken] = []
-        var before = index - 1
-        while tokens.indices.contains(before), !tokens[before].isNumber, !isOrdinary(tokens[before]) {
-            words.insert(tokens[before], at: 0)
-            before -= 1
+        for (index, token) in tokens.enumerated() {
+            let isBudget = ["budget", "budgets"].contains(token.text)
+            let isLeft = token.text == "left"
+            guard isBudget || isLeft else { continue }
+            if tokens.indices.contains(index + 1), ["for", "on", "in"].contains(tokens[index + 1].text) {
+                var start = index + 2
+                while tokens.indices.contains(start), slotDeterminers.contains(tokens[start].text) { start += 1 }
+                let words = run(tokens, from: start)
+                if !words.isEmpty { return words.map(\.original).joined(separator: " ") }
+            }
+            if isBudget {
+                var words: [QuestionToken] = []
+                var before = index - 1
+                while tokens.indices.contains(before), !tokens[before].isNumber, !isOrdinary(tokens[before]) {
+                    words.insert(tokens[before], at: 0)
+                    before -= 1
+                }
+                if !words.isEmpty { return words.map(\.original).joined(separator: " ") }
+            }
         }
-        return words.isEmpty ? nil : words.map(\.original).joined(separator: " ")
+        return nil
     }
 
     /// Looks up a name the question states but the model left out, and widens one it only half said:

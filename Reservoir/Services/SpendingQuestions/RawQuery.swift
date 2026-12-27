@@ -33,7 +33,8 @@ struct RawQuery: Equatable, Sendable {
     /// A named period. Which numbers matter depends on `kind`: `monthsAgo` (0-23) for `.monthsAgo`,
     /// `month` (1-12) for `.namedMonth`, `month` and `day` (1-31) for `.namedDay`, `.sinceDay` and
     /// `.weekOfDay`, `weekday` (1 = Sunday ... 7 = Saturday) for `.weekdayAgo` and `.sinceWeekday`,
-    /// `nDays` (1-730) for `.lastNDays`, `nMonths` (2-24 or more, clamped later) for `.lastNMonths`.
+    /// `nDays` for `.lastNDays` (1-90 from the model's form, any number from the question's words, clamped to 730 by the
+    /// resolver), `nMonths` (2-24 or more, clamped later) for `.lastNMonths`.
     /// `year` (2000-2099) is set only by Swift, from a year in the question's words: it fixes
     /// `.namedMonth`, `.namedDay`, `.sinceDay` and `.weekOfDay` to that year and is the year of `.wholeYear`.
     struct Period: Equatable, Sendable {
