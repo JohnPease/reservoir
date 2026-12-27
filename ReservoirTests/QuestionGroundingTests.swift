@@ -19,9 +19,7 @@ final class QuestionGroundingTests: XCTestCase {
         }
     }
 
-    func test_numbersPendingAndManualWords() {
-        XCTAssertTrue(G.mentionsNumber("over $50"))
-        XCTAssertFalse(G.mentionsNumber("over fifty"))
+    func test_pendingAndManualWords() {
         XCTAssertTrue(G.mentionsPending("any Pending charges"))
         XCTAssertFalse(G.mentionsPending("charges"))
         for text in ["manual entries", "added by hand", "things I added myself", "cash purchases"] {

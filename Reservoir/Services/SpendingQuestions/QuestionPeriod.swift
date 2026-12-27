@@ -71,7 +71,6 @@ enum QuestionPeriod {
         ["mothers", "day"], ["fathers", "day"], ["new", "years", "eve"],
     ]
     private static let agoCounts: Set<String> = ["a", "an", "couple", "few", "several", "of"]
-    private static let comparisonWords: Set<String> = ["compare", "compared", "comparing", "versus", "vs", "against", "than"]
     private static let partOfMonthLeaders: Set<String> = ["start", "end", "beginning", "middle", "half", "weeks", "days", "mid"]
     private static let ordinalWords: Set<String> = ["first", "second", "third", "fourth", "last", "final"]
     /// Words that may follow a bare day number after a month ("December 3 and ...") without making it a count.

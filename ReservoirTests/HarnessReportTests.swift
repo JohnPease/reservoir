@@ -140,6 +140,34 @@ final class HarnessReportTests: XCTestCase {
         XCTAssertEqual(try json(second)["set"] as? String, "heldOut2")
     }
 
+    func test_theReviewedReportNamesItsSetAndTheRefusalItExpectsWithoutAnyDate() throws {
+        let dataset = SpendingTestSupport.dataset()
+        let fixtures = AskHarnessFixtures.reviewed.filter { $0.endToEndRejection != nil }.prefix(3)
+        XCTAssertEqual(fixtures.count, 3)
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { dataset }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: nil
+        )
+        let outcomes = fixtures.map { fixture -> HarnessOutcome in
+            var trace = SpendingAnswerTrace.fixed(SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "none")
+            trace.failure = nil
+            let raw = RawQuery(intent: fixture.expected.intent ?? .total, period: .init(.namedMonth, month: 5, year: 2026), refusal: fixture.endToEndRejection.map { _ in .beforeData(SpendingTestSupport.now) })
+            trace.raw = raw
+            trace.validation = QueryValidator.validate(raw, in: dataset)
+            return model.outcome(for: fixture, trace: trace)
+        }
+        let report = HarnessReport(outcomes: outcomes, set: .reviewed, generatedAt: Date(timeIntervalSince1970: 0), appBuild: "1", osVersion: "x")
+        let root = try json(report)
+        XCTAssertEqual(root["set"] as? String, "reviewed")
+        let encoded = try XCTUnwrap(root["outcomes"] as? [[String: Any]])
+        XCTAssertEqual(encoded.compactMap { $0["expectedRejection"] as? String }, fixtures.map { $0.endToEndRejection!.rawValue })
+        let text = try XCTUnwrap(String(data: report.jsonData(), encoding: .utf8))
+        XCTAssertFalse(text.contains("2026-06"), "no date from the dataset")
+        XCTAssertFalse(text.contains("June"), "no date from the dataset")
+        XCTAssertTrue(text.contains("refusal=beforeData"), "the form's refusal is a case name")
+        XCTAssertEqual(HarnessSet.reviewed.reportFileName, "ask-harness-reviewed.json")
+    }
+
     func test_failedTraceCarriesItsTokens() {
         var trace = SpendingAnswerTrace.fixed(
             SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "modelError"
@@ -187,6 +215,22 @@ final class HarnessReportTests: XCTestCase {
         )
         await model.runCatalog(Array(AskHarnessFixtures.heldOut.prefix(1)), set: .heldOut)
         XCTAssertEqual(model.reportURL, dir.appendingPathComponent("ask-harness-heldout.json"))
+        XCTAssertEqual(model.runCount, 1)
+    }
+
+    func test_runReviewedWritesItsOwnFile() async throws {
+        guard case .available = SystemLanguageModel.default.availability else {
+            throw XCTSkip("needs the on-device model to run the reviewed set")
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { SpendingTestSupport.dataset() }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: dir
+        )
+        await model.runCatalog(Array(AskHarnessFixtures.reviewed.prefix(1)), set: .reviewed)
+        XCTAssertEqual(model.reportURL, dir.appendingPathComponent("ask-harness-reviewed.json"))
         XCTAssertEqual(model.runCount, 1)
     }
 

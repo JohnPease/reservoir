@@ -26,11 +26,6 @@ enum QuestionGrounding {
         contains(question, words: fixedVariableWords, phrases: fixedVariablePhrases)
     }
 
-    /// Any digit: an amount, count or date must be written down to be an amount.
-    static func mentionsNumber(_ question: String) -> Bool {
-        question.contains { $0.isNumber }
-    }
-
     static func mentionsPending(_ question: String) -> Bool {
         contains(question, words: ["pending"])
     }
