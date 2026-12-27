@@ -449,8 +449,13 @@ final class MonthlyTrendTests: XCTestCase {
         XCTAssertEqual((0..<12).filter { crowded.showsAmount(at: $0, isCompact: false) }, [10])
         let apart = trendCard(bars: 12, highest: 9)
         XCTAssertEqual((0..<12).filter { apart.showsAmount(at: $0, isCompact: false) }, [9, 11])
+        XCTAssertEqual((0..<12).filter { apart.showsAmount(at: $0, isCompact: true) }, [9], "at larger text two bars apart is too close")
+        let farApart = trendCard(bars: 12, highest: 8)
+        XCTAssertEqual((0..<12).filter { farApart.showsAmount(at: $0, isCompact: true) }, [8, 11])
         XCTAssertEqual(trendCard(bars: 24).minimumAmountGap, 4)
         XCTAssertEqual(trendCard(bars: 12).minimumAmountGap, 2)
+        XCTAssertEqual(trendCard(bars: 12).minimumAmountGap(isCompact: true), 3, "wider figures at larger text need more room")
+        XCTAssertEqual(trendCard(bars: 6).minimumAmountGap(isCompact: true), 2)
         let lastIsHighest = trendCard(bars: 12, highest: 11)
         XCTAssertEqual((0..<12).filter { lastIsHighest.showsAmount(at: $0, isCompact: false) }, [11])
     }

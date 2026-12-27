@@ -227,11 +227,16 @@ extension AnswerVisual {
             if bars[index].isHighest { return true }
             guard index == bars.count - 1 else { return false }
             guard let highest = bars.lastIndex(where: \.isHighest) else { return true }
-            return index - highest >= minimumAmountGap
+            return index - highest >= minimumAmountGap(isCompact: isCompact)
         }
 
         /// How many bars apart two amounts must be to stay readable.
-        var minimumAmountGap: Int { max(1, Int((Double(bars.count) * 48 / 317).rounded(.up))) }
+        var minimumAmountGap: Int { minimumAmountGap(isCompact: false) }
+
+        /// The same at larger text, where an amount is about 62 pt wide rather than 48.
+        func minimumAmountGap(isCompact: Bool) -> Int {
+            max(1, Int((Double(bars.count) * (isCompact ? 62 : 48) / 317).rounded(.up)))
+        }
 
         /// Every month label up to 12 bars; past 12, every third counting back from the last.
         func showsLabel(at index: Int) -> Bool {
