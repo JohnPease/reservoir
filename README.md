@@ -1389,10 +1389,15 @@ spike proves the chain and measures the on-device model; it is not the finished 
 
 ```
 question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
-         -> QueryValidator (dates, names, clamps) -> QueryRequest
+         -> grounding in Swift (QuerySpec.grounded + QuestionGrounding.refine: the question's own words
+            decide the period, amounts, measure, names and what cannot be answered) -> RawQuery
+         -> QueryValidator (dates, names, clamps, refusals) -> QueryRequest
          -> SpendingQueryExecutor over a SpendingDataset snapshot -> QueryResult
          -> AnswerTemplates -> SpendingAnswer (spoken + card)
 ```
+
+The rule behind every step: **when Reservoir cannot handle a date, name, amount or measure that the question states, it
+says so. It never drops it and answers something else.** See "Answer or refuse" below.
 
 - **Answer cards.** Under the spoken answer Siri shows a drawn card (`AnswerCardView`): a total with a bar
   against the month before, a category breakdown, a month-on-month comparison, the budget droplet, or a purchase
@@ -1417,6 +1422,51 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   month and the total, and `TrendCardBody` draws one bar per month with the lighter bars captioned. Follow-ups
   are "By category" and "Biggest" over the whole range; "Open" goes to the latest month with a charge for a named
   merchant or category.
+- **Answer or refuse.** The model fills a small form; Swift checks it against the words of the question and refuses
+  what it cannot answer. Nothing is added to the form or the prompt: everything below is read from the question in
+  Swift (`QuestionPeriod`, `QuestionAmounts`, `QuestionNames`, `QuestionTokens`, all taking the dataset's clock, never
+  `Date()`).
+  - **Years and "since" are supported.** "October 2025", "in 2025", "last year", "this year" and "year to date",
+    "December 3rd, 2025" or "12/3/25", "last October", "since December 3rd", "since October", "since Saturday",
+    "since last month", "the week of December 7th", "last 120 days" (up to 730) and "last 3 weeks" are read from the words
+    (`.wholeYear`, `.sinceDay`, `.sinceWeekday`, `.weekOfDay` and a `year` on the named month and day). The
+    most-recent-occurrence rule applies only when no year is said. A year is shown in speech and on the card whenever it
+    is not this year, and "which month this year" or "month by month in 2025" is a month-by-month trend over that year
+    that stops at the current month.
+  - **What is refused, and how.** The sentence for each is in `AnswerTemplates.rejection`; a refusal is set on
+    `RawQuery.refusal` by grounding and returned first by the validator. A range or part of a year ("before March",
+    "between October and December", "from X to Y", a quarter, a season, a weekend, a holiday, "3 weeks ago", "first
+    two weeks of December", "March and April 2025", "since my birthday"): "I can't look at that stretch of time yet."
+    A period that ended before the first transaction: "I only have spending from June 3, 2026, so I can't answer for
+    then" (never "nothing spent"); a comparison whose earlier period starts before the data
+    (`.comparisonBeforeData`, one rule shared with the "vs last month" button); a period before the 24-month window
+    ("I can only look back as far as January 2025"; one partly inside is cut and said). An amount that cannot be placed
+    ("over a couple hundred"): "I'm not sure which amount you mean." A future period, an impossible date and an unknown
+    name keep their sentences. A request to do something ("send $20 to Alex") is still "unsupported question".
+  - **Budget scope.** There is only this month's overall budget, with no history and no category budgets. The period comes
+    from the question's words only (none, today, this month or this month's name); any other time, or a category, store or
+    account that exists in the data ("budget for groceries", "my Netflix budget", "left for gas"), is "I can only tell you
+    about this month's overall budget." A name that matches nothing ("my monthly budget") is ignored. Last month's real
+    budget answer stays in reservoir-9li.3.
+  - **Measures.** The model's metric is kept only when the words ask for it (how many, how often, times, visits, average,
+    least/smallest/lowest/cheapest); otherwise it is a sum. A breakdown or comparison with a count, average or smallest
+    ("which store do I go to most often", "average spend by category", "average monthly groceries") is "I can't answer that
+    kind of question yet", and the executor never runs such a metric as a sum.
+  - **Amounts come from the question.** `QuestionAmounts` reads "$84", "84 dollars", "fifty bucks", "a hundred dollars",
+    "$1.5k" and a bare number right after a limit word ("over 50" but not "over 6 months", "more than 3 times" or "over
+    20%"): over is a minimum, under a maximum, between both, anything else "about". These replace the model's figures, so
+    a date's digits can never become an amount. They are spoken as "over $500", "under $50", "between $50 and $100" or "of
+    about $84" (one wording for the speech and the card), and "how many $20 charges" stays a count.
+  - **Names are tied to the question.** A spoken name meets its written one ("seven eleven" is 7-Eleven, "door dash" is
+    DoorDash: `NameMatcher`'s `respelled` tier), a name a letter or two off or said by a synonym is accepted, and the words
+    after at / from / on / for / with / to that are not ordinary words are looked up when the model left them out, so an
+    unknown store is refused by name instead of answered as all spending. A merchant found only because the asked name
+    contains it says so ("I didn't find Uber Eats, so this is for Uber."). Bills are "fixed bills" in speech and on the
+    card: the app cannot tell a subscription from other fixed bills, so rent is included.
+  - **Differences and old cards.** Every "more/less than" is the difference of the two whole-dollar figures said
+    (`WholeDifference`), and zero is "about the same". An answer card expires when the calendar day changes (the button
+    shows the existing expired card; `AnswerContext.answeredAt`). `withDeadline` returns at the deadline even when the work
+    ignores cancellation, the store read is inside it, and only the harness counts tokens.
 - **Opening a screen.** `AppRoute` is the set of screens an answer can open on Today's stack, carried as
   `reservoir://today`, `budget`, `categories?month=2026-12` and `charges?month=2026-12` with `&merchant=`,
   `&category=`/`&detailed=` or `&uncategorized=1`. Any app can open these URLs, so parsing rejects malformed
@@ -1428,8 +1478,8 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
 - **On-device only, with one Siri exception.** Reservoir works out every answer on the phone: every
   `LanguageModelSession` uses `SystemLanguageModel.default`, the app makes no network calls, and
   `PrivateCloudComputeLanguageModel` is forbidden everywhere. The model only fills the form; it never computes a
-  figure or writes a date. Swift does all the math, and a period is resolved to the most recent occurrence (the
-  model never supplies a year). The one exception, allowed on 2026-12-25: on iOS 27.3 and later Siri's assistant
+  figure or writes a date. Swift does all the math, and a period is resolved to the most recent occurrence unless the
+  question states a year (the model never supplies one; a year comes only from the question's words). The one exception, allowed on 2026-12-25: on iOS 27.3 and later Siri's assistant
   can pass a one-sentence question to Ask Reservoir as a tool (`AskReservoirTool.swift`). When it does, Siri sees
   the question and the answer, and Apple may process them on its Private Cloud Compute servers. The question is
   written by Siri's model, so it is cut to 500 characters, and it only goes into the on-device form and Swift
@@ -1445,7 +1495,8 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   (`BudgetFacts`); spending answers say "in total" and never "budget".
 - **Where it lives.** Pure logic, no availability gate, in `Services/SpendingQuestions/` (`SpendingDataset`,
   `RawQuery`, `QueryValidator`, `PeriodResolver`, `NameMatcher`, `SpendingQueryExecutor`, `AnswerTemplates`,
-  `PeriodPhrase`, `SpendingQueryLog`). The FoundationModels pieces (`QuerySpec`, `LiveSpendingAnswerService`)
+  `PeriodPhrase`, `SpendingQueryLog`, and the readers of the question's words: `QuestionGrounding`, `QuestionPeriod`,
+  `QuestionAmounts`, `QuestionNames`, `QuestionTokens`). The FoundationModels pieces (`QuerySpec`, `LiveSpendingAnswerService`)
   are in `Services/SpendingQuestions/Model/` and the intent, shortcut, card view and registration in
   `App/Intents/`, all `@available(iOS 27.0, *)`. The deployment target stays iOS 17.0; FoundationModels is
   weak-linked (`LC_LOAD_WEAK_DYLIB`), so the app still launches on iOS 17.
@@ -1463,8 +1514,15 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   timings, token counts (input, output, schema and instructions) and the model's form output for each synthetic phrase, never answers, amounts or
   anything else from the store); a second "Run held-out" button runs `AskHarnessFixtures.heldOut`, wordings nothing
   is tuned against, into `Documents/ask-harness-heldout.json` and "Run held-out 2" runs `AskHarnessFixtures.heldOut2` into `ask-harness-heldout2.json` (the report's `set` field
-  says which list);
-  share it from the screen or pull it with `xcrun devicectl device copy from`.
+  says which list); "Run reviewed" runs `AskHarnessFixtures.reviewed` (about 25 questions: years, since, a week, "which
+  month this year", "last 120 days", before/between, budgets for last month or a category, amounts in digits and words,
+  "how many $20 charges", average by category, "most often", "at seven eleven", "Uber Eats", an unknown store) into
+  `ask-harness-reviewed.json`, with its own score that is not part of the go/no-go numbers. A fixture can say
+  `endToEndRejection`: end to end it passes only if refused that way. The earlier scores did not cover this: the
+  last-month budget items (28, in all three lists) passed while being answered for this month, so they now expect
+  `.budgetScope` (and item 49 `.unsupportedPeriod`), annotated without editing any phrase or raw expectation, and a
+  budget question is no longer scored on intent alone. Reports still hold no amounts, answers, resolved names or dates.
+  Share it from the screen or pull it with `xcrun devicectl device copy from`.
 - **Prompt.** `LiveSpendingAnswerService.instructions` lists every intent, period kind, name rule and metric with
   worked examples that deliberately avoid the catalog's wording; the `QuerySpec` guides describe every allowed
   value, `groupBy` elements are constrained to `RawQuery.Dimension`, and `QuerySpec.raw` drops empty or
@@ -1472,11 +1530,12 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   flags, and sort/limit outside a transactions list; weekdays are named ("tuesday") and mapped to 1-7 in Swift.
   `QueryValidator` uses a category word found in the merchant field (or the reverse) as the other kind and
   records `Clamp.nameKindSwapped`. The harness reports a second, end-to-end score taken from the validated
-  request (`endToEndScore` in the JSON: counts and field names only) next to the raw one; budget questions are
-  scored on intent alone because the budget answer ignores every filter.
+  request (`endToEndScore` in the JSON: counts and field names only) next to the raw one; a budget question is scored on every
+  field its expectation sets, and a refusal counts only when the fixture expects it.
 - **Grounding.** `QuestionGrounding` ties every filter to the question's words in Swift: fixed/variable only with
-  bills/everyday-type words, amounts only with a digit, pending/manual only with their words, and an explicit
-  month-and-day (found with `NSDataDetector`, read from the matched text) replaces the model's period
+  bills/everyday-type words, amounts only as the words state them (`QuestionAmounts`), pending/manual only with their
+  words, and an explicit month-and-day (found with `NSDataDetector`, read from the matched text, with its year when
+  there is one) replaces the model's period
   (`periodFromDate` in the trace and log). A day pattern with no time grouping gets one from the question's
   words. The validator also swaps merchant and account names, and splits "gas and groceries" into a union of
   categories. Accounts match by name, official name, bank name or last four digits (`SpendingDataset.accounts`);
@@ -1619,7 +1678,9 @@ question -> on-device model fills QuerySpec (@Generable form) -> RawQuery
   set-up, estimate-after-midnight and needs-refresh states. See "Home screen
   widget" under Architecture above.
 - **Ask Reservoir** (reservoir-9li spike, iOS 27 only): ask Siri a question about your spending or budget and
-  hear a short answer plus a card. Spike scope only; see "Ask Reservoir" under Architecture above.
+  hear a short answer plus a card. Spike scope only; see "Ask Reservoir" under Architecture above. Years and "since" a
+  date are answered; a stretch of time, amount, budget or name it cannot handle is refused out loud, never answered as
+  something else.
 - 🚧 Everything else is still in progress — see
   [`docs/PROJECT_SPEC.md`](docs/PROJECT_SPEC.md) and the `reservoir-adq`
   epic (`bd show reservoir-adq`) for what's left.
@@ -1752,6 +1813,17 @@ push, server or `BGProcessingTask`.
   4. Compare 10 spoken numbers with Spending by category and Today.
   5. "How has my Amazon spending changed over 6 months?": ask it by voice, then compare the bars with the merchant's
      charges (Open, then the months) for two of the months.
+- Ask Reservoir review fixes (9li.9): `ReviewedQuestionTests` runs each review finding's exact question with the form the model
+  plausibly gives (wrong forms too) to the exact spoken sentence, in UTC, three other time zones and January;
+  `QuestionPeriodTests`, `YearAndSincePeriodTests`, `QuestionAmountsTests`, `QuestionNamesTests` and `MeasureAndBudgetTests` cover each
+  reader, resolver, phrase and refusal with negative lists, `OrdinaryQuestionsTests` and `FixtureGroundingTests` check that ordinary
+  questions and every catalog and held-out phrase are never refused or given a name, `DeadlineTests` an operation that
+  ignores cancellation, and `ReviewedCardRenderTests` draws the changed cards in light and dark at standard and largest text
+  (kept as attachments) and checks the 340 pt guide. A test that gets the wrong shape fails (`UnexpectedShape`) instead of skipping.
+  Manual checks on the phone, after the harness's "Run reviewed":
+  1. "How much did I spend in October 2025?" names October 2025 (or says your data starts later), never this year's October.
+  2. "How much have I spent since December 3rd?" says "since December 3".
+  3. "Did I hit my budget last month?" says it can only tell you about this month's overall budget.
 - Month droplet (reservoir-kjk): unit tests cover `MonthDropletCalculator` and the identities with
   `BudgetSummaryCalculator.insights`; UI tests (`BudgetUITests`, `LandscapeUITests`) swipe and tap between the
   pages and check each page's stat row. Swipe slowly between the pages in portrait and landscape (no jump or clipping),
