@@ -344,7 +344,7 @@ final class AskHarnessScoringTests: XCTestCase {
     func test_theReviewedSetIsItsOwnSetWithItsOwnFile() throws {
         let reviewed = AskHarnessFixtures.reviewed
         XCTAssertGreaterThanOrEqual(reviewed.count, 24)
-        XCTAssertLessThanOrEqual(reviewed.count, 30)
+        XCTAssertLessThanOrEqual(reviewed.count, 32)
         XCTAssertEqual(Set(reviewed.map(\.phrase)).count, reviewed.count)
         let others = Set((AskHarnessFixtures.all + AskHarnessFixtures.heldOut + AskHarnessFixtures.heldOut2).map { $0.phrase.lowercased() })
         for fixture in reviewed {
@@ -365,7 +365,8 @@ final class AskHarnessScoringTests: XCTestCase {
         XCTAssertTrue(reviewed.contains { $0.endToEndRejection == .nameNotFound })
         let phrases = reviewed.map { $0.phrase.lowercased() }
         for needle in ["2025", "since", "week of", "this year", "120 days", "before", "between", "budget", "$500", "fifty dollars", "$20 charges",
-                       "average", "most often", "seven eleven", "uber eats", "zzyzx"] {
+                       "average", "most often", "seven eleven", "uber eats", "zzyzx", "start of the year", "first week of last month", "excluding rent",
+                       "groceries at whole foods", "84 charge", "over $3,000"] {
             XCTAssertTrue(phrases.contains { $0.contains(needle) }, "the reviewed set should ask about \(needle)")
         }
     }

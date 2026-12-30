@@ -13,6 +13,8 @@ enum QuestionPeriod {
         case period(RawQuery.Period, compare: RawQuery.Period?)
         /// The words state a time that cannot be answered.
         case refusal(QueryRejection)
+        /// "This month compared with last month" in a form that is not a comparison: it becomes one over this period.
+        case comparesWithBefore(RawQuery.Period)
     }
 
     static func read(_ question: String, intent: RawQuery.Intent, now: Date, calendar: Calendar) -> Reading {
@@ -71,7 +73,9 @@ enum QuestionPeriod {
         ["mothers", "day"], ["fathers", "day"], ["new", "years", "eve"],
     ]
     private static let agoCounts: Set<String> = ["a", "an", "couple", "few", "several", "of"]
-    private static let partOfMonthLeaders: Set<String> = ["start", "end", "beginning", "middle", "half", "weeks", "days", "mid"]
+    private static let partOfMonthLeaders: Set<String> = ["start", "end", "beginning", "middle", "half", "halves", "weeks", "days", "months", "mid"]
+    private static let timesOfDay: Set<String> = ["morning", "mornings", "afternoon", "afternoons", "evening", "evenings", "tonight", "overnight"]
+    private static let comparisonWords: Set<String> = ["compare", "compared", "comparing", "versus", "vs", "against", "than"]
     private static let ordinalWords: Set<String> = ["first", "second", "third", "fourth", "last", "final"]
     /// Words that may follow a bare day number after a month ("December 3 and ...") without making it a count.
     private static let dayFollowers: Set<String> = [
@@ -88,6 +92,7 @@ enum QuestionPeriod {
     }
 
     private struct Reader {
+        let question: String
         let tokens: [QuestionToken]
         let t: [String]
         let intent: RawQuery.Intent
@@ -98,6 +103,7 @@ enum QuestionPeriod {
 
         init(question: String, intent: RawQuery.Intent, now: Date, calendar: Calendar) {
             let tokens = QuestionTokens.split(question)
+            self.question = question
             self.tokens = tokens
             self.t = tokens.map(\.text)
             self.intent = intent
@@ -155,6 +161,7 @@ enum QuestionPeriod {
         func read() -> Reading {
             if let future = futureRefusal() { return .refusal(future) }
             if refusesAStretch() { return .refusal(.unsupportedPeriod) }
+            if intent != .budget, let relative = readRelativePeriods() { return relative }
             switch since() {
             case .refuse: return .refusal(.unsupportedPeriod)
             case .period(let period): return .period(period, compare: nil)
@@ -183,12 +190,32 @@ enum QuestionPeriod {
                 if text == "between", !isComparison, (1...4).contains(where: { isDateLike(index + $0, bareYear: true) }) { return true }
                 if QuestionPeriod.rangeJoiners.contains(text), !isComparison,
                    isDateLike(index - 1, bareYear: true), isDateLike(skippingModifiers(index + 1), bareYear: true) { return true }
-                if isQuarter(index) || isWeekend(index) || isSeason(index) || isHoliday(index) || isAgo(index) { return true }
+                if isQuarter(index) || isSeason(index) || isHoliday(index) || isAgo(index) { return true }
+                if !isDayPattern, isWeekend(index) || isRecurringDay(index) { return true }
+                if isTimeOfDay(index) { return true }
                 if text == "day", word(index + 1) == "before", word(index + 2) == "yesterday" { return true }
                 if text == "time", index >= 1, t[index - 1] == "this", word(index + 1) == "last",
                    let unit = word(index + 2), ["year", "month", "week"].contains(unit) { return true }
             }
-            return refusesPartOfAMonth() || refusesSeveralPeriods()
+            return refusesPartOfAPeriod() || refusesSeveralPeriods()
+        }
+
+        /// A day pattern asks which half, week or weekday spending peaks; it is allowed to name them.
+        private var isDayPattern: Bool { intent == .dayPattern || QuestionGrounding.impliesDayPattern(question) }
+
+        /// "Thursdays", "weekdays", "a Friday", "every Friday": a recurring day, not one date.
+        private func isRecurringDay(_ index: Int) -> Bool {
+            let text = t[index]
+            if ["weekday", "weekdays"].contains(text) { return true }
+            guard QuestionPeriod.weekdays[text] != nil else { return false }
+            if text.hasSuffix("s"), !tokens[index].isPossessive { return true }
+            return index >= 1 && ["a", "an", "every", "each", "any"].contains(t[index - 1])
+        }
+
+        /// "in the morning", "at night", "tonight": a time of day.
+        private func isTimeOfDay(_ index: Int) -> Bool {
+            if QuestionPeriod.timesOfDay.contains(t[index]) { return true }
+            return ["night", "nights"].contains(t[index]) && index >= 1 && ["at", "last", "every", "each", "this", "all"].contains(t[index - 1])
         }
 
         private func isQuarter(_ index: Int) -> Bool {
@@ -220,17 +247,59 @@ enum QuestionPeriod {
                 || QuestionPeriod.agoCounts.contains(counted)
         }
 
-        /// "the first two weeks of December", "first half of March", "end of November", "mid December".
-        private func refusesPartOfAMonth() -> Bool {
-            if intent == .dayPattern { return false }
-            for (index, _) in months {
-                if word(index - 1) == "mid" || (index >= 1 && ["early", "late"].contains(t[index - 1])) { return true }
-                guard word(index - 1) == "of", index >= 2 else { continue }
-                let lead = t[index - 2]
+        /// Whether `index` (after "the", "this" or "last") is a month, a year, a week or a month's name.
+        private func isPeriodWord(_ index: Int) -> Bool {
+            months[index] != nil || ["month", "year", "week"].contains(word(index) ?? "")
+        }
+
+        /// "the first two weeks of December", "first half of last month", "end of the year", "the first six
+        /// months of the year", "mid December", "early this year": a part of a month or a year.
+        private func refusesPartOfAPeriod() -> Bool {
+            if isDayPattern { return false }
+            for index in t.indices {
+                if ["early", "late", "mid"].contains(t[index]), isPeriodWord(skippingModifiers(index + 1)) { return true }
+                guard t[index] == "of", index >= 1 else { continue }
+                let target = skippingModifiers(index + 1)
+                guard isPeriodWord(target) else { continue }
+                let lead = t[index - 1]
+                // "since the start of last month" is a day to count from, read by `since`.
+                if word(index - 2) == "since" || (word(index - 2) == "the" && word(index - 3) == "since") { continue }
+                // The end of this month is where a budget question asks to be answered.
+                if intent == .budget, lead == "end", word(target) == "month" { continue }
                 if QuestionPeriod.partOfMonthLeaders.contains(lead) { return true }
-                if ["week", "day"].contains(lead), index >= 3, QuestionPeriod.ordinalWords.contains(t[index - 3]) { return true }
+                if ["week", "day", "month"].contains(lead), index >= 2, QuestionPeriod.ordinalWords.contains(t[index - 2]) { return true }
             }
             return false
+        }
+
+        /// "Last month and this month", "today and yesterday": more than one relative period at once.
+        private func relativePeriods() -> [String] {
+            var found: [String] = []
+            for index in t.indices {
+                var name: String?
+                if ["today", "yesterday"].contains(t[index]) {
+                    name = t[index]
+                } else if ["week", "month", "year"].contains(t[index]), index >= 1, ["this", "last"].contains(t[index - 1]) {
+                    name = t[index - 1] + " " + t[index]
+                }
+                if let name, !found.contains(name) { found.append(name) }
+            }
+            return found
+        }
+
+        private func readRelativePeriods() -> Reading? {
+            let found = relativePeriods()
+            guard found.count > 1, intent != .compare else { return nil }
+            let compares = t.contains { QuestionPeriod.comparisonWords.contains($0) }
+            let current: [String: RawQuery.Period] = [
+                "today": RawQuery.Period(.today), "this week": RawQuery.Period(.thisWeek), "this month": RawQuery.Period(.thisMonth),
+                "this year": RawQuery.Period(.wholeYear, year: nowYear),
+            ]
+            let before: Set<String> = ["yesterday", "last week", "last month", "last year"]
+            if found.count == 2, compares, let first = current[found[0]], before.contains(found[1]) {
+                return .comparesWithBefore(first)
+            }
+            return .refusal(.unsupportedPeriod)
         }
 
         // MARK: Since
@@ -240,21 +309,23 @@ enum QuestionPeriod {
             case period(RawQuery.Period)
         }
 
-        /// "since December 3rd", "since October", "since Saturday", "since last month": the day it starts from.
-        /// Anything else after "since" cannot be read ("since payday"); "since the 1st" is left to the model.
+        /// "since December 3rd", "since October", "since Saturday", "since last month", "since the start of
+        /// the year": the day it starts from. Anything else after "since" cannot be read ("since payday").
+        /// "Since the 1st", "since the start of the month" and "since this month" are the month so far, set here
+        /// whatever the model wrote.
         private func since() -> SinceReading {
             guard let start = t.firstIndex(of: "since") else { return .absent }
             var j = start + 1
             if word(j) == "the" { j += 1 }
             guard j < count else { return .refuse }
+            if ["start", "beginning", "first", "1st"].contains(t[j]) { return sinceTheStart(from: j) }
+            if t[j] == "this", word(j + 1) == "month" { return .period(RawQuery.Period(.sinceMonthStart)) }
+            if t[j] == "this", word(j + 1) == "week" { return .period(RawQuery.Period(.thisWeek)) }
             if word(j) == "last" {
                 if let weekday = word(j + 1).flatMap({ QuestionPeriod.weekdays[$0] }) {
                     return .period(RawQuery.Period(.sinceWeekday, weekday: weekday))
                 }
-                if word(j + 1) == "month" {
-                    let (month, year) = nowMonth == 1 ? (12, nowYear - 1) : (nowMonth - 1, nowYear)
-                    return .period(RawQuery.Period(.sinceDay, month: month, day: 1, year: year))
-                }
+                if word(j + 1) == "month" { return .period(lastMonthStart()) }
                 return .refuse
             }
             if let weekday = QuestionPeriod.weekdays[t[j]] { return .period(RawQuery.Period(.sinceWeekday, weekday: weekday)) }
@@ -271,8 +342,35 @@ enum QuestionPeriod {
             if let day = tokens[j].dayNumber, word(j + 1) == "of", let month = months[j + 2] {
                 return .period(RawQuery.Period(.sinceDay, month: month, day: day, year: years[j + 3]))
             }
-            if ["1st", "first", "start", "beginning"].contains(t[j]) || (t[j] == "this" && word(j + 1) == "month") { return .leaveToModel }
             return .refuse
+        }
+
+        private func lastMonthStart() -> RawQuery.Period {
+            let (month, year) = nowMonth == 1 ? (12, nowYear - 1) : (nowMonth - 1, nowYear)
+            return RawQuery.Period(.sinceDay, month: month, day: 1, year: year)
+        }
+
+        /// What follows "since the start / beginning / first / 1st": "of the year", "of last month", "of October",
+        /// or nothing (the month so far).
+        private func sinceTheStart(from lead: Int) -> SinceReading {
+            guard word(lead + 1) == "of" else { return .period(RawQuery.Period(.sinceMonthStart)) }
+            var target = lead + 2
+            var modifier = ""
+            if let word = word(target), ["the", "this", "last"].contains(word) {
+                modifier = word
+                target += 1
+            }
+            if let month = months[target], modifier.isEmpty || modifier == "the" {
+                return .period(RawQuery.Period(.sinceDay, month: month, day: 1, year: years[target + 1]))
+            }
+            switch (modifier, word(target)) {
+            case ("the", "year"), ("this", "year"): return .period(RawQuery.Period(.wholeYear, year: nowYear))
+            case ("last", "year"): return .period(RawQuery.Period(.sinceDay, month: 1, day: 1, year: nowYear - 1))
+            case ("the", "month"), ("this", "month"): return .period(RawQuery.Period(.sinceMonthStart))
+            case ("last", "month"): return .period(lastMonthStart())
+            case ("the", "week"), ("this", "week"): return .period(RawQuery.Period(.thisWeek))
+            default: return .refuse
+            }
         }
 
         // MARK: The week of a day
@@ -367,6 +465,11 @@ enum QuestionPeriod {
         /// "the last year" and "the past year", which are the twelve months just gone.
         private func yearPhrase(at index: Int) -> Int? {
             if word(index + 1) == "to", word(index + 2) == "date" { return nowYear }
+            // "for the year", "the year so far", "so far in the year".
+            if word(index - 1) == "the" {
+                if word(index - 2) == "for" || (word(index - 2) == "in" && word(index - 3) == "far") { return nowYear }
+                if word(index + 1) == "so", word(index + 2) == "far" { return nowYear }
+            }
             guard index >= 1 else { return nil }
             switch t[index - 1] {
             case "this": return nowYear
@@ -420,12 +523,32 @@ enum QuestionPeriod {
 
         // MARK: Budget
 
+        /// "(the) end of the/this month", "the month is over": where a budget question may look up to.
+        private func endsTheMonth(at index: Int) -> Bool {
+            var next = index
+            if word(next) == "the" { next += 1 }
+            if word(next) == "end", word(next + 1) == "of" {
+                var target = next + 2
+                if ["the", "this"].contains(word(target) ?? "") { target += 1 }
+                return word(target) == "month"
+            }
+            return word(next) == "month" && word(next + 1) == "is" && ["over", "up", "done"].contains(word(next + 2) ?? "")
+        }
+
         func namesOtherThanThisMonth() -> Bool {
-            let words: Set<String> = [
-                "yesterday", "tomorrow", "week", "weeks", "year", "years", "last", "past", "previous", "next", "since", "ago",
-                "before", "after", "until", "till", "through", "between", "weekend", "weekends",
+            let always: Set<String> = [
+                "yesterday", "tomorrow", "week", "weeks", "year", "years", "past", "previous", "next", "since", "ago",
+                "after", "between", "weekend", "weekends",
             ]
-            if t.contains(where: { words.contains($0) || QuestionPeriod.weekdays[$0] != nil }) { return true }
+            let upTo: Set<String> = ["before", "until", "till", "through", "by"]
+            for index in t.indices {
+                let text = t[index]
+                if always.contains(text) || QuestionPeriod.weekdays[text] != nil { return true }
+                if upTo.contains(text), !endsTheMonth(at: index + 1) { return true }
+                // "last month", "last year", "last Tuesday", "last October": not "will my budget last the month".
+                if text == "last", let after = word(index + 1), ["month", "week", "year"].contains(after) || QuestionPeriod.weekdays[after] != nil
+                    || months[index + 1] != nil { return true }
+            }
             if months.values.contains(where: { $0 != nowMonth }) || !years.isEmpty { return true }
             if tokens.contains(where: { $0.slashDate != nil || $0.isOrdinal }) { return true }
             if case .none = read() { return false }

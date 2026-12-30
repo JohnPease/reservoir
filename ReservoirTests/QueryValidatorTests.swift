@@ -481,6 +481,53 @@ final class QueryValidatorTests: XCTestCase {
         }
     }
 
+    // MARK: Other names the question states
+
+    func test_otherNamesAreLookedUpAndAddedToTheFilters() throws {
+        let data = Support.dataset(Support.sampleRows)
+        let both = try request(RawQuery(intent: .total, categoryText: "groceries", otherNames: ["Whole Foods"]), in: data).filters
+        XCTAssertEqual(both.merchants, ["Whole Foods"])
+        XCTAssertEqual(both.categories.map(\.name), ["Groceries"])
+        // Two of one kind are a union.
+        let union = try request(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: ["Shell"]), in: data).filters
+        XCTAssertEqual(Set(union.merchants), ["Starbucks", "Shell"])
+        // A category or an account name is found when no merchant has it.
+        let kinds = try request(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: ["coffee", "Amex"]), in: data).filters
+        XCTAssertEqual(kinds.merchants, ["Starbucks"])
+        XCTAssertEqual(kinds.categories.map(\.name), ["Coffee"])
+        XCTAssertEqual(kinds.accountIDs, ["acct2"])
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: ["Zzyzx"]), in: data),
+            .rejected(.nameNotFound(.merchant, text: "Zzyzx"))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, categoryText: "groceries", otherNames: ["Costco"]), in: data),
+            .rejected(.nameNotFound(.merchant, text: "Costco"))
+        )
+    }
+
+    func test_twoNamesOfOneKindAreNotComparedBySumming() {
+        let data = Support.dataset(Support.sampleRows)
+        XCTAssertEqual(
+            validate(RawQuery(intent: .compare, merchantText: "Starbucks", otherNames: ["Shell"]), in: data), .rejected(.notYetSupported)
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .compare, merchantText: "Starbucks", otherNames: ["Shell", "Netflix"]), in: data), .rejected(.notYetSupported)
+        )
+        guard case .valid = validate(RawQuery(intent: .compare, categoryText: "groceries", otherNames: ["Starbucks"]), in: data) else {
+            return XCTFail("names of different kinds are fine")
+        }
+    }
+
+    func test_theWidenedNoteIsNotSaidWhenTheNamesFoundSayEveryAskedWord() throws {
+        let data = Support.dataset(Support.sampleRows)
+        let both = try request(RawQuery(intent: .total, merchantText: "Starbucks and Shell"), in: data)
+        XCTAssertEqual(Set(both.filters.merchants), ["Starbucks", "Shell"])
+        XCTAssertFalse(both.clamps.contains { if case .nameBroadened = $0 { true } else { false } })
+        let broadened = try request(RawQuery(intent: .total, merchantText: "Starbucks Reserve"), in: Support.dataset(Support.sampleRows))
+        XCTAssertTrue(broadened.clamps.contains(.nameBroadened(asked: "Starbucks Reserve", used: "Starbucks")))
+    }
+
     // MARK: Accounts by bank, official name and last four digits
 
     private var bankDataset: SpendingDataset {

@@ -13,6 +13,8 @@ struct QuestionToken: Equatable, Sendable {
     var beforePercent = false
     /// A word that ended in "'s" ("May's"); `stem` is the word without it.
     var isPossessive = false
+    /// A comma sits between this and the word before it.
+    var afterComma = false
 
     /// The word without a possessive "s".
     var stem: String { isPossessive ? String(text.dropLast()) : text }
@@ -57,6 +59,7 @@ enum QuestionTokens {
         let characters = Array(question)
         var tokens: [QuestionToken] = []
         var index = 0
+        var sawComma = false
         func isApostrophe(_ character: Character) -> Bool { character == "'" || character == "\u{2019}" }
         while index < characters.count {
             let character = characters[index]
@@ -77,7 +80,8 @@ enum QuestionTokens {
                     }
                     end += 1
                 }
-                tokens.append(QuestionToken(text: text.lowercased(), original: text, isNumber: false, isPossessive: possessive))
+                tokens.append(QuestionToken(text: text.lowercased(), original: text, isNumber: false, isPossessive: possessive, afterComma: sawComma))
+                sawComma = false
                 index = end
             } else if character.isNumber {
                 var end = index
@@ -100,13 +104,17 @@ enum QuestionTokens {
                 tokens.append(QuestionToken(
                     text: text.lowercased(), original: text, isNumber: true,
                     afterDollar: index > 0 && characters[index - 1] == "$",
-                    beforePercent: suffixEnd < characters.count && characters[suffixEnd] == "%"
+                    beforePercent: suffixEnd < characters.count && characters[suffixEnd] == "%",
+                    afterComma: sawComma
                 ))
+                sawComma = false
                 index = suffixEnd
             } else if character == "&" {
-                tokens.append(QuestionToken(text: "&", original: "&", isNumber: false))
+                tokens.append(QuestionToken(text: "&", original: "&", isNumber: false, afterComma: sawComma))
+                sawComma = false
                 index += 1
             } else {
+                if character == "," { sawComma = true }
                 index += 1
             }
         }

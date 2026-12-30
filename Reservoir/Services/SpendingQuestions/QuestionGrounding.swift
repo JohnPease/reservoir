@@ -176,15 +176,52 @@ extension QuestionGrounding {
     }
 
     private static let dayPatternPhrases = [
-        "half of the month", "first half", "second half", "early or late in the month", "start or end of the month",
+        "half of the month", "early or late in the month", "start or end of the month",
         "week of the month", "weeks of the month", "day of the month", "days of the month",
     ]
 
-    /// Whether the words ask which half, week, day of the month or day of the week spending peaks.
+    /// Whether the words ask which half, week, day of the month or day of the week spending peaks: a
+    /// choice ("or", "which") or a superlative, not just a part of one period ("the first half of last month").
     static func impliesDayPattern(_ question: String) -> Bool {
         let wantsWeekday = hasPhrase(question, ["day of the week", "days of the week", "weekday", "weekdays"])
             && hasWord(question, superlativeWords) && !hasWord(question, splitWords.subtracting(["which"]))
-        return hasPhrase(question, dayPatternPhrases) || wantsWeekday
+        let choice = hasWord(question, ["or", "which"]) || hasWord(question, superlativeWords)
+        return (hasPhrase(question, dayPatternPhrases) && choice) || wantsWeekday
+    }
+
+    private static let exclusionWords: Set<String> = ["except", "excluding", "exclude", "excludes", "besides", "without", "minus", "ignoring"]
+    private static let exclusionPhrases = [
+        "not counting", "not including", "other than", "apart from", "aside from", "leaving out", "but not", "everything but", "all but",
+    ]
+
+    /// "Excluding rent", "without bills", "everything except groceries": a total cannot leave things out.
+    static func leavesThingsOut(_ question: String) -> Bool {
+        hasWord(question, exclusionWords) || hasPhrase(question, exclusionPhrases)
+    }
+
+    /// "Have I spent over $3,000?", "Did I spend more than $500 on groceries?": a yes-or-no about the total,
+    /// where the limit is on the total and not on each purchase. A charge word, "times" or "how many" says
+    /// the limit is on purchases.
+    static func asksIfTotalPassed(_ question: String) -> Bool {
+        var tokens = words(question)
+        while let first = tokens.first, ["hey", "so", "please"].contains(first) { tokens.removeFirst() }
+        guard let first = tokens.first, ["have", "has", "did", "do", "am", "are"].contains(first),
+              !hasWord(question, chargeWords), !hasWord(question, ["times"]), !hasPhrase(question, ["how many"]),
+              let spend = tokens.firstIndex(where: { ["spend", "spent", "spending"].contains($0) }),
+              tokens.indices.contains(spend + 1) else { return false }
+        return ["over", "above", "under", "below", "more", "less", "between", "at", "up"].contains(tokens[spend + 1])
+    }
+
+    /// "How much do I spend per day / a week / each month": a rate, which is an average.
+    static func asksForARate(_ question: String) -> Bool {
+        let tokens = words(question)
+        for index in tokens.indices where ["per", "a", "each", "every"].contains(tokens[index]) {
+            guard tokens.indices.contains(index + 1), ["day", "week", "month"].contains(tokens[index + 1]) else { continue }
+            if tokens.indices.contains(index + 2), tokens[index + 2] == "ago" { continue }
+            let before = tokens[max(0, index - 4)..<index]
+            if before.contains(where: { ["spend", "spent", "spending", "spends", "much", "pay", "cost"].contains($0) }) { return true }
+        }
+        return false
     }
 
     /// Fixes the shape of a grounded form with rules the question's words settle, whatever the model
@@ -201,6 +238,10 @@ extension QuestionGrounding {
             return raw
         }
         if raw.intent == .unsupported { return raw }
+        if leavesThingsOut(question) {
+            raw.refusal = .exclusion
+            return raw
+        }
         if raw.intent == .budget { return refineBudget(raw, question: question, now: now, calendar: calendar) }
 
         var periodIsFixed = periodFromDate
@@ -214,12 +255,32 @@ extension QuestionGrounding {
             raw.period = period
             if let compare { raw.comparePeriod = compare }
             periodIsFixed = true
+        case .comparesWithBefore(let period):
+            // "This month compared with last month", in a form that is not a comparison.
+            guard raw.intent == .total || raw.intent == .breakdown else {
+                raw.refusal = .unsupportedPeriod
+                return raw
+            }
+            raw.intent = .compare
+            raw.period = period
+            raw.comparePeriod = nil
+            raw.groupBy = []
+            periodIsFixed = true
         }
-        switch QuestionAmounts.read(question) {
+        let names = [raw.merchantText, raw.categoryText, raw.accountText].compactMap { $0 }
+        let modelHadAnAmount = raw.approximateAmount != nil || raw.minAmount != nil || raw.maxAmount != nil
+        switch QuestionAmounts.read(question, intent: raw.intent, names: names) {
         case .unclear:
             raw.refusal = .unclearAmount
             return raw
-        case .amounts(let amounts):
+        case .amounts(var amounts):
+            // The form had an amount and the words gave none, yet the question has a number nothing else used.
+            if modelHadAnAmount, amounts == QuestionAmounts.Amounts(), QuestionAmounts.hasUnusedNumber(question, names: names) {
+                raw.refusal = .unclearAmount
+                return raw
+            }
+            // "Have I spent over $3,000?" limits the total, not each purchase: answer the total.
+            if raw.intent == .total, asksIfTotalPassed(question) { amounts = QuestionAmounts.Amounts() }
             raw.approximateAmount = amounts.about
             raw.minAmount = amounts.min
             raw.maxAmount = amounts.max
@@ -299,6 +360,12 @@ extension QuestionGrounding {
 
         applyMonthRange(to: &raw, question: question, periodIsFixed: periodIsFixed)
 
+        // "How much do I spend per day": a rate, which is an average (a per-month trend over a range stays a trend).
+        let isMonthTrend = raw.intent == .breakdown && raw.groupBy == [.month]
+        if asksForARate(question), [.total, .breakdown].contains(raw.intent), raw.metric != .count, !isMonthTrend {
+            raw.metric = .average
+        }
+
         // Two named months compared: first mentioned is the period.
         let named = monthsMentioned(question)
         if raw.intent == .compare, named.count == 2, !periodIsFixed, !hasWord(question, partOfMonthWords) {
@@ -320,6 +387,10 @@ extension QuestionGrounding {
             raw.period = nil
         }
         QuestionNames.fillSlot(of: &raw, question: question)
+        // Two stores or categories to compare cannot be summed into one answer.
+        if !raw.otherNames.isEmpty, raw.intent != .compare, hasWord(question, ["versus", "vs", "against", "than", "compared"]) {
+            raw.refusal = .notYetSupported
+        }
         return raw
     }
 
@@ -489,14 +560,31 @@ extension QuestionGrounding {
         if raw.metric == .largest || (asksWhichMonth && raw.metric == .smallest) { raw.metric = nil }
     }
 
-    /// N from "last N days", "past N days" or "previous N days", and 7 N from "last N weeks".
+    /// N from "last N days", "past N days", "previous N days", "the last few days" (3) and "the last couple of
+    /// days" (2), and 7 N from "last N weeks" ("few weeks" is 21, "couple of weeks" 14).
     /// Not clamped: the resolver does that, so the note is spoken.
     static func lastNDays(_ question: String) -> Int? {
         let tokens = words(question)
-        for index in tokens.indices.dropLast(2) where ["last", "past", "previous"].contains(tokens[index]) {
-            let unit = tokens[index + 2]
-            guard unit == "days" || unit == "weeks" else { continue }
-            if let value = Int(tokens[index + 1]) ?? numberWords[tokens[index + 1]], value > 0 { return value * (unit == "weeks" ? 7 : 1) }
+        for index in tokens.indices where ["last", "past", "previous"].contains(tokens[index]) {
+            var next = index + 1
+            guard tokens.indices.contains(next) else { continue }
+            let value: Int
+            if tokens[next] == "couple" {
+                value = 2
+                next += 1
+                if tokens.indices.contains(next), tokens[next] == "of" { next += 1 }
+            } else if tokens[next] == "few" {
+                value = 3
+                next += 1
+            } else if let number = Int(tokens[next]) ?? numberWords[tokens[next]], number > 0 {
+                value = number
+                next += 1
+            } else {
+                continue
+            }
+            guard tokens.indices.contains(next) else { continue }
+            if tokens[next] == "days" { return value }
+            if tokens[next] == "weeks" { return value * 7 }
         }
         return nil
     }

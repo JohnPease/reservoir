@@ -107,6 +107,10 @@ enum QueryRejection: Error, Equatable, Sendable {
     case budgetScope
     /// The question states an amount, or amounts, that could not be placed.
     case unclearAmount
+    /// The question leaves something out ("excluding rent"), which a total cannot do.
+    case exclusion
+    /// A well-formed question that cannot be run yet, found before it is run (two names to compare).
+    case notYetSupported
 
     enum NameKind: String, Sendable {
         case merchant, category, account
@@ -115,7 +119,7 @@ enum QueryRejection: Error, Equatable, Sendable {
     /// The rejection without what it carries, for logs and the harness: never a name or a date.
     enum Kind: String, CaseIterable, Sendable {
         case unsupportedQuestion, futurePeriod, impossibleDate, nameNotFound, unsupportedPeriod
-        case beforeData, comparisonBeforeData, beforeWindow, budgetScope, unclearAmount
+        case beforeData, comparisonBeforeData, beforeWindow, budgetScope, unclearAmount, exclusion, notYetSupported
     }
 
     var kind: Kind {
@@ -130,6 +134,8 @@ enum QueryRejection: Error, Equatable, Sendable {
         case .beforeWindow: .beforeWindow
         case .budgetScope: .budgetScope
         case .unclearAmount: .unclearAmount
+        case .exclusion: .exclusion
+        case .notYetSupported: .notYetSupported
         }
     }
 }

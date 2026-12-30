@@ -151,3 +151,67 @@ final class QuestionNamesTests: XCTestCase {
         XCTAssertNil(QuestionNames.budgetSubject(in: "How much more can I spend this month?"))
     }
 }
+
+// MARK: - Round two: a second name, a name that starts with a digit
+
+extension QuestionNamesTests {
+    func test_aNameAfterAnAndAnOrOrACommaIsAnotherSlot() {
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Starbucks and Uber this month?"), ["Starbucks", "Uber"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Starbucks or Uber?"), ["Starbucks", "Uber"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Starbucks, Uber this month?"), ["Starbucks", "Uber"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Starbucks, Uber and Shell?"), ["Starbucks", "Uber", "Shell"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much on groceries at Whole Foods?"), ["groceries", "Whole Foods"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Starbucks with my Amex?"), ["Starbucks", "Amex"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much from my Chase and my Amex cards?"), ["Chase", "Amex"])
+        // An ordinary word after the joiner starts no name.
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Target and on Tuesday?"), ["Target"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Target, last month?"), ["Target"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much on food and drink?"), ["food"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at Target and 5 coffees"), ["Target"])
+    }
+
+    func test_aNameThatStartsWithADigit() {
+        XCTAssertEqual(QuestionNames.slots(in: "Show charges from 7-Eleven this month"), ["7 Eleven"])
+        XCTAssertEqual(QuestionNames.slots(in: "Show purchases from 5 Guys"), ["5 Guys"])
+        XCTAssertEqual(QuestionNames.slots(in: "How much at 7 Eleven?"), ["7 Eleven"])
+        for question in ["How much on 3 coffees?", "How much on 5 dollars?", "How much on the 3rd", "How much on 20 purchases?", "How much for 2 weeks?"] {
+            XCTAssertEqual(QuestionNames.slots(in: question), [], question)
+        }
+    }
+
+    private func filled(_ form: RawQuery, _ question: String) -> RawQuery {
+        var raw = form
+        QuestionNames.fillSlot(of: &raw, question: question)
+        return raw
+    }
+
+    func test_aSlotAGroundedNameDoesNotCoverGoesInOtherNames() {
+        let both = filled(RawQuery(intent: .total, categoryText: "groceries"), "How much did I spend on groceries at Whole Foods?")
+        XCTAssertNil(both.merchantText)
+        XCTAssertEqual(both.otherNames, ["Whole Foods"])
+        let two = filled(RawQuery(intent: .total, merchantText: "Starbucks"), "How much at Starbucks and Uber?")
+        XCTAssertEqual(two.merchantText, "Starbucks")
+        XCTAssertEqual(two.otherNames, ["Uber"])
+        let empty = filled(RawQuery(intent: .total), "How much at Starbucks and Uber?")
+        XCTAssertEqual(empty.merchantText, "Starbucks", "an empty form keeps the first name as before")
+        XCTAssertEqual(empty.otherNames, ["Uber"])
+        let covered = filled(RawQuery(intent: .total, merchantText: "Starbucks and Uber"), "How much at Starbucks and Uber?")
+        XCTAssertEqual(covered.otherNames, [], "the form's one text covers both")
+        let account = filled(RawQuery(intent: .total, merchantText: "Starbucks", accountText: "Chase"), "How much at Starbucks with my Chase card?")
+        XCTAssertEqual(account.otherNames, [])
+        let synonym = filled(RawQuery(intent: .total, categoryText: "restaurants"), "How much on dining?")
+        XCTAssertEqual(synonym.otherNames, [], "a synonym covers its slot")
+        let widened = filled(RawQuery(intent: .total, merchantText: "Uber"), "How much at Uber Eats?")
+        XCTAssertEqual(widened.merchantText, "Uber Eats")
+        XCTAssertEqual(widened.otherNames, [])
+        for intent in [RawQuery.Intent.dayPattern, .budget] {
+            XCTAssertEqual(filled(RawQuery(intent: intent), "How much at Starbucks and Uber?").otherNames, [], "\(intent)")
+        }
+    }
+
+    func test_aTokenKnowsAComma() {
+        let tokens = QuestionTokens.split("at Starbucks, Uber and 1,500 dollars")
+        XCTAssertEqual(tokens.map(\.afterComma), [false, false, true, false, false, false])
+        XCTAssertEqual(tokens[4].text, "1,500")
+    }
+}

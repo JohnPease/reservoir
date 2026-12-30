@@ -97,6 +97,9 @@ struct RawQuery: Equatable, Sendable {
     /// read, a budget for last month, an amount it cannot place). Set by grounding; the validator
     /// rejects with it before anything else.
     var refusal: QueryRejection?
+    /// Names the question states beyond the one the form holds ("at Starbucks and Uber", "groceries at
+    /// Whole Foods"), in order. The validator looks each up and adds it to the filters; never logged as text.
+    var otherNames: [String]
 
     init(
         intent: Intent,
@@ -115,7 +118,8 @@ struct RawQuery: Equatable, Sendable {
         manualOnly: Bool? = nil,
         limit: Int? = nil,
         sort: Sort? = nil,
-        refusal: QueryRejection? = nil
+        refusal: QueryRejection? = nil,
+        otherNames: [String] = []
     ) {
         self.intent = intent
         self.metric = metric
@@ -134,6 +138,7 @@ struct RawQuery: Equatable, Sendable {
         self.limit = limit
         self.sort = sort
         self.refusal = refusal
+        self.otherNames = otherNames
     }
 }
 

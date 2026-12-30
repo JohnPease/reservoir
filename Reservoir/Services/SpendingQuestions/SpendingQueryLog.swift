@@ -16,6 +16,7 @@ enum SpendingQueryLog {
         if let period = raw.period { parts.append("period=\(summary(period))") }
         if let compare = raw.comparePeriod { parts.append("compare=\(summary(compare))") }
         if let refusal = raw.refusal { parts.append("refusal=\(refusal.kind.rawValue)") }
+        if !raw.otherNames.isEmpty { parts.append("otherNames=\(raw.otherNames.count)") }
         if !raw.groupBy.isEmpty { parts.append("groupBy=" + raw.groupBy.map(\.rawValue).joined(separator: "+")) }
         let present: [(String, Bool)] = [
             ("merchantText", raw.merchantText != nil), ("categoryText", raw.categoryText != nil),

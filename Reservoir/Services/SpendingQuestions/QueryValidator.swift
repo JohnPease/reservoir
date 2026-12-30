@@ -37,7 +37,8 @@ enum QueryValidator {
         var filters = ResolvedFilters()
         if raw.intent == .budget {
             if namesSomethingInTheData(raw, dataset) { return .rejected(.budgetScope) }
-        } else if let rejection = resolveNames(raw, dataset: dataset, into: &filters, clamps: &clamps) {
+        } else if let rejection = resolveNames(raw, dataset: dataset, into: &filters, clamps: &clamps)
+                    ?? resolveOtherNames(raw, dataset: dataset, into: &filters, clamps: &clamps) {
             return .rejected(rejection)
         }
         filters.fixedVariable = raw.fixedVariable
@@ -186,11 +187,59 @@ enum QueryValidator {
     }
 
     /// A note when the merchants were found only because the asked name contains theirs ("Uber Eats"
-    /// asked, "Uber" found): the answer is for those, and says so.
+    /// asked, "Uber" found): the answer is for those, and says so. Not when the names found say every word
+    /// that was asked ("Starbucks and Uber" found as Starbucks and Uber).
     private static func broadening(of asked: String, by found: NameMatcher.Matches<String>) -> Clamp? {
         guard found.kind == .contains else { return nil }
         let used = found.matches.map(\.name).filter { NameMatcher.isBroader(asked, than: $0) }
-        return used.isEmpty ? nil : .nameBroadened(asked: asked, used: AnswerTemplates.namedList(used))
+        guard !used.isEmpty else { return nil }
+        let said = Set(NameMatcher.normalized(used.joined(separator: " ")).split(separator: " "))
+        let wanted = NameMatcher.normalized(asked).split(separator: " ").filter { !["and", "or"].contains($0) }
+        if wanted.allSatisfy(said.contains) { return nil }
+        return .nameBroadened(asked: asked, used: AnswerTemplates.namedList(used))
+    }
+
+    /// The other names the question states ("Whole Foods" in "groceries at Whole Foods"): each is looked up as a
+    /// merchant, then a category, then an account, and added to the filters. Two of one kind are a union, except
+    /// in a comparison, where summing them would answer a different question. One that matches nothing is refused by name.
+    private static func resolveOtherNames(
+        _ raw: RawQuery, dataset: SpendingDataset, into filters: inout ResolvedFilters, clamps: inout [Clamp]
+    ) -> QueryRejection? {
+        guard !raw.otherNames.isEmpty else { return nil }
+        let merchants = merchantCandidates(dataset)
+        let categories = categoryCandidates(dataset)
+        let known = dataset.knownAccounts
+        let accounts = accountCandidates(known)
+        var used = Set<QueryRejection.NameKind>()
+        if !filters.merchants.isEmpty { used.insert(.merchant) }
+        if !filters.categories.isEmpty { used.insert(.category) }
+        if !filters.accountIDs.isEmpty { used.insert(.account) }
+        for name in raw.otherNames.compactMap(nonEmpty) {
+            let kind: QueryRejection.NameKind
+            if let found = NameMatcher.match(name, in: merchants) {
+                kind = .merchant
+                for match in found.matches where !filters.merchants.contains(match.name) { filters.merchants.append(match.name) }
+                filters.merchantMatch = max(filters.merchantMatch ?? found.kind, found.kind)
+                if let note = broadening(of: name, by: found) { clamps.append(note) }
+            } else if let found = matchCategories(name, in: categories) {
+                kind = .category
+                for match in found.matches where !filters.categories.contains(match.value) { filters.categories.append(match.value) }
+                filters.categoryMatch = max(filters.categoryMatch ?? found.kind, found.kind)
+            } else if let found = matchAccounts(name, in: accounts) {
+                kind = .account
+                for match in found.matches where !filters.accountIDs.contains(match.value) { filters.accountIDs.append(match.value) }
+                let matched = filters.accountIDs.compactMap { id in known.first { $0.id == id } }
+                filters.accountNames = matched.map(accountLabel)
+                let banks = Set(matched.map { $0.institutionName ?? "" })
+                filters.accountInstitution = matched.count > 1 && banks.count == 1 && banks.first?.isEmpty == false ? banks.first : nil
+                filters.accountMatch = max(filters.accountMatch ?? found.kind, found.kind)
+            } else {
+                return .nameNotFound(.merchant, text: name)
+            }
+            if raw.intent == .compare, used.contains(kind) { return .notYetSupported }
+            used.insert(kind)
+        }
+        return nil
     }
 
     /// Matches by any name of the account; each account once, whichever names matched.

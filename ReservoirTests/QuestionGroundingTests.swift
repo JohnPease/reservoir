@@ -161,14 +161,8 @@ final class QuestionGroundingTests: XCTestCase {
 
     func test_aChargeWithAnAmountIsATransactionList() {
         let model = RawQuery(intent: .lastPurchase, approximateAmount: 84)
-        for question in ["What was that $84 charge?", "the 84 dollar purchase", "that 84 dollars payment", "an $84 transaction"] {
+        for question in ["What was that $84 charge?", "the 84 dollar purchase", "that 84 dollars payment", "an $84 transaction", "that 84 transaction", "an 84 payment"] {
             XCTAssertEqual(refine(model, question).intent, .transactions, question)
-        }
-        // Without a dollar sign or a unit "84" is not money, so the form's amount is dropped and nothing makes it a list.
-        for question in ["that 84 transaction", "an 84 payment"] {
-            let result = refine(model, question)
-            XCTAssertEqual(result.intent, .lastPurchase, question)
-            XCTAssertNil(result.approximateAmount, question)
         }
         let count = refine(RawQuery(intent: .total, metric: .count, approximateAmount: 20), "How many $20 charges did I have?")
         XCTAssertEqual(count.intent, .total, "a count of charges stays a count")
@@ -284,8 +278,27 @@ final class QuestionGroundingTests: XCTestCase {
         XCTAssertEqual(refine(model, "How much last week", fromDate: false).period, model.period)
         XCTAssertEqual(refine(model, "the last 7 days", fromDate: true).period, model.period)
         XCTAssertEqual(refine(model, "last 0 days").period, model.period)
-        XCTAssertEqual(refine(model, "the last few days").period, model.period)
+        XCTAssertEqual(refine(model, "the last few days").period, P(.lastNDays, nDays: 3))
+        XCTAssertEqual(refine(model, "the last couple of days").period, P(.lastNDays, nDays: 2))
         XCTAssertEqual(refine(model, "last 7 months").period?.kind, .lastNMonths)
+    }
+
+    func test_leavingThingsOutIsRefusedForEveryIntent() {
+        for question in [
+            "How much excluding rent?", "everything except groceries", "not counting rent", "without bills", "besides rent", "minus the rent", "ignoring Amazon",
+            "not including Netflix", "other than rent", "apart from bills", "aside from groceries", "leaving out rent", "everything but gas", "all but rent",
+            "but not groceries", "Excludes Amazon",
+        ] {
+            for intent in [RawQuery.Intent.total, .breakdown, .compare, .transactions, .lastPurchase, .dayPattern, .budget] {
+                XCTAssertEqual(refine(RawQuery(intent: intent), question).refusal, .exclusion, "\(question) \(intent)")
+            }
+        }
+        // It is checked before the period and the amount, and an action request still wins.
+        XCTAssertEqual(refine(RawQuery(intent: .total), "How much since my birthday excluding rent over a couple hundred?").refusal, .exclusion)
+        XCTAssertEqual(refine(RawQuery(intent: .total), "Send $20 to Alex excluding rent").intent, .unsupported)
+        for question in ["How much did I spend at Target?", "How much did I spend, including rent?", "Is spending up compared to last month?", "all of last month", "What did I spend on everything?"] {
+            XCTAssertNil(refine(RawQuery(intent: .total), question).refusal, question)
+        }
     }
 
     func test_actionRequestsAreUnsupported() {

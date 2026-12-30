@@ -50,6 +50,9 @@ enum QuestionNames {
 
     /// An ordinary word, unless it is capitalised: after "at" or "from", "Whole Foods" and "Uber Eats" are
     /// names even though "whole" and "eats" are ordinary words. Months and weekdays are always ordinary.
+    /// Whether the word is an ordinary one (time, spending, grammar) rather than part of a name.
+    static func isOrdinaryWord(_ token: QuestionToken) -> Bool { isOrdinary(token) }
+
     private static func isOrdinary(_ token: QuestionToken) -> Bool {
         let word = token.stem
         if ordinary.contains(word), !token.isCapitalised || word == "i" { return true }
@@ -60,16 +63,27 @@ enum QuestionNames {
     // MARK: - Slots
 
     /// The names the question puts after at / from / on / for / with / to (and "my", "the" or "a"):
-    /// the words up to the next ordinary word, number or amount. Empty when each of those is followed
-    /// by something ordinary ("on Tuesday", "for last month", "to date").
+    /// the words up to the next ordinary word, number or amount. After a name, "and", "or" or a comma
+    /// followed directly by another name starts another ("at Starbucks and Uber"). Empty when each of
+    /// those is followed by something ordinary ("on Tuesday", "for last month", "to date").
     static func slots(in question: String) -> [String] {
         let tokens = QuestionTokens.split(question)
         var found: [String] = []
         for (index, token) in tokens.enumerated() where slotPrepositions.contains(token.text) {
             var start = index + 1
             while tokens.indices.contains(start), slotDeterminers.contains(tokens[start].text) { start += 1 }
-            let words = run(tokens, from: start)
-            if !words.isEmpty { found.append(words.map(\.original).joined(separator: " ")) }
+            var words = run(tokens, from: start)
+            var cursor = start + words.count
+            while !words.isEmpty {
+                found.append(words.map(\.original).joined(separator: " "))
+                var next = cursor
+                let joined = tokens.indices.contains(next) && ["and", "or"].contains(tokens[next].text)
+                if joined { next += 1 }
+                guard joined || (tokens.indices.contains(next) && tokens[next].afterComma) else { break }
+                while tokens.indices.contains(next), slotDeterminers.contains(tokens[next].text) { next += 1 }
+                words = run(tokens, from: next)
+                cursor = next + words.count
+            }
         }
         return found
     }
@@ -82,14 +96,26 @@ enum QuestionNames {
     private static func run(_ tokens: [QuestionToken], from start: Int) -> [QuestionToken] {
         var words: [QuestionToken] = []
         var index = start
+        // A name that starts with a digit: "5 Guys", "7-Eleven" (the word after it is capitalised, unlike "3 coffees").
+        if tokens.indices.contains(index + 1), startsAName(tokens[index], followedBy: tokens[index + 1]) {
+            words.append(tokens[index])
+            index += 1
+        }
         while tokens.indices.contains(index) {
             let token = tokens[index]
             if token.isNumber || isOrdinary(token) { break }
+            // A comma between two name words separates two names ("Starbucks, Uber").
+            if !words.isEmpty, token.afterComma { break }
             if QuestionGrounding.numberWords[token.text] != nil, endsAnAmount(tokens, from: index) { break }
             words.append(token)
             index += 1
         }
         return words
+    }
+
+    private static func startsAName(_ number: QuestionToken, followedBy word: QuestionToken) -> Bool {
+        number.isNumber && number.text.allSatisfy(\.isNumber) && !number.afterDollar && !number.beforePercent
+            && !word.isNumber && word.isCapitalised && !isOrdinary(word) && !numberUnits.contains(word.text)
     }
 
     /// Whether the number words from `index` are followed by a unit ("fifty dollars", "two weeks").
@@ -128,25 +154,26 @@ enum QuestionNames {
         return nil
     }
 
-    /// Looks up a name the question states but the model left out, and widens one it only half said:
-    /// with no name grounded, the first slot becomes the merchant (the validator tries the other
-    /// kinds), so an unknown one is refused by name; a merchant that is only the start of a slot
-    /// ("Uber" in "at Uber Eats") becomes the whole slot.
+    /// Ties the names the question states to the form. A merchant that is only the start of a slot ("Uber"
+    /// in "at Uber Eats") becomes the whole slot. A slot no grounded name covers is a name the model left
+    /// out: with no name grounded the first becomes the merchant (the validator tries the other kinds, so
+    /// an unknown one is refused by name instead of answered as all spending), and every other goes in
+    /// `otherNames` for the validator to look up and add ("groceries at Whole Foods", "Starbucks and Uber").
     static func fillSlot(of raw: inout RawQuery, question: String) {
         guard slotIntents.contains(raw.intent) else { return }
         let found = slots(in: question)
         guard !found.isEmpty else { return }
-        if raw.merchantText == nil, raw.categoryText == nil, raw.accountText == nil {
-            raw.merchantText = found[0]
-        } else if let merchant = raw.merchantText {
+        if let merchant = raw.merchantText {
             let start = NameMatcher.normalized(merchant)
-            if let longer = found.first(where: { slot in
-                let words = NameMatcher.normalized(slot)
-                return words.hasPrefix(start + " ")
-            }) {
-                raw.merchantText = longer
-            }
+            if let longer = found.first(where: { NameMatcher.normalized($0).hasPrefix(start + " ") }) { raw.merchantText = longer }
         }
+        let grounded = [raw.merchantText, raw.categoryText, raw.accountText].compactMap { $0 }
+        var unaccounted: [String] = []
+        for slot in found where !grounded.contains(where: { mentions(slot, $0) || mentions($0, slot) }) {
+            if !unaccounted.contains(where: { NameMatcher.normalized($0) == NameMatcher.normalized(slot) }) { unaccounted.append(slot) }
+        }
+        if grounded.isEmpty, !unaccounted.isEmpty { raw.merchantText = unaccounted.removeFirst() }
+        raw.otherNames = unaccounted
     }
 
     // MARK: - Is the name in the question?

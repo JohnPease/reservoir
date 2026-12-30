@@ -53,6 +53,7 @@ final class FixtureGroundingTests: XCTestCase {
             XCTAssertEqual(raw.merchantText, form.merchantText, "merchant: \(fixture.phrase)")
             XCTAssertEqual(raw.categoryText, form.categoryText, "category: \(fixture.phrase)")
             XCTAssertEqual(raw.accountText, form.accountText, "account: \(fixture.phrase)")
+            XCTAssertEqual(raw.otherNames, [], "other names: \(fixture.phrase)")
             XCTAssertEqual(raw.approximateAmount, fixture.expected.approximateAmount, "amount: \(fixture.phrase)")
             XCTAssertEqual(raw.minAmount, fixture.expected.minAmount, fixture.phrase)
             XCTAssertEqual(raw.maxAmount, fixture.expected.maxAmount, fixture.phrase)

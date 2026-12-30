@@ -37,6 +37,14 @@ final class SpendingQueryLogTests: XCTestCase {
         XCTAssertEqual(SpendingQueryLog.summary(refused), "intent=total refusal=beforeData")
     }
 
+    func test_otherNamesAreCountedNeverSpelled() {
+        let summary = SpendingQueryLog.summary(RawQuery(intent: .total, otherNames: ["SECRET ONE", "SECRET TWO"]))
+        XCTAssertEqual(summary, "intent=total otherNames=2")
+        XCTAssertEqual(SpendingQueryLog.summary(RawQuery(intent: .total)), "intent=total")
+        XCTAssertEqual(SpendingQueryLog.summary(.rejected(.exclusion)), "rejected=exclusion")
+        XCTAssertEqual(SpendingQueryLog.summary(.rejected(.notYetSupported)), "rejected=notYetSupported")
+    }
+
     func test_rawSummaryNeverContainsTextOrAmounts() {
         let summary = SpendingQueryLog.summary(raw)
         for secret in ["SECRET", "1234", "7777", "8888"] {

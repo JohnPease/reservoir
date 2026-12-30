@@ -207,6 +207,16 @@ enum AskHarnessFixtures {
         fixture(13, "How has my Amazon spending changed this year?", .init(
             intent: .breakdown, period: P(.wholeYear), groupBy: [.month], merchantText: ["amazon"]
         ), orNameNotFound: true),
+        // Round two: phrasings still answered for something else (parts of a period, leaving things out, a second name,
+        // a number before a charge, a limit on the total).
+        fixture(16, "How much have I spent since the start of the year?", .init(intent: .total, period: P(.wholeYear))),
+        fixture(17, "How much did I spend in the first week of last month?", .init(intent: .total, period: lastMonth), refused: .unsupportedPeriod),
+        fixture(18, "How much did I spend this month excluding rent?", .init(intent: .total, period: thisMonth), refused: .exclusion),
+        fixture(19, "How much did I spend on groceries at Whole Foods?", .init(
+            intent: .total, merchantText: ["whole foods"], categoryText: ["groceries", "grocery"]
+        ), orNameNotFound: true),
+        fixture(20, "What was that 84 charge?", .init(intent: .transactions, approximateAmount: 84)),
+        fixture(21, "Have I spent over $3,000 this month?", .init(intent: .total, period: thisMonth)),
     ]
 }
 #endif

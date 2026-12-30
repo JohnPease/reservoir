@@ -108,8 +108,9 @@ final class QuestionPeriodTests: XCTestCase {
         for question in ["since my birthday", "since payday", "since yesterday", "since last week", "since 2025", "since I got paid", "since last year", "since"] {
             XCTAssertEqual(refusal("How much have I spent \(question)"), .unsupportedPeriod, question)
         }
-        for question in ["since the 1st", "since the first", "since the start of the month", "since this month began"] {
-            XCTAssertEqual(read("How much have I spent \(question)"), .none, question)
+        // "Since the 1st" and the like are the month so far, set here whatever the model wrote.
+        for question in ["since the 1st", "since the first", "since the start of the month", "since this month", "since the beginning of the month"] {
+            XCTAssertEqual(read("How much have I spent \(question)"), .period(P(.sinceMonthStart), compare: nil), question)
         }
     }
 
@@ -201,7 +202,7 @@ final class QuestionPeriodTests: XCTestCase {
             "What was my total spending last month versus the month before?", "How much did I spend in the past year?", "spending after rent",
             "How much did I spend yesterday?", "How much on Tuesday?", "How much on December 3rd?", "How much in October?", "How much last Friday?",
             "How much have I spent in the last 7 days?", "How much 6 months ago?", "How much in the last 3 weeks?", "What is my biggest purchase this week?",
-            "How many times did I eat out in the last month?", "How much did I spend on the weekdays?", "Which day of the week do I spend most?",
+            "How many times did I eat out in the last month?", "Which day of the week do I spend most?",
             "How's my average grocery trip?", "What did I spend on May 5th?",
             "How much fell off my card last week?", "How much did I spend at a summer camp?", "How much at Winter Park?",
             "How much did I spend the day before?", "How much between $50 and $100?", "How much from $20 to $40?",
@@ -243,5 +244,109 @@ final class QuestionPeriodTests: XCTestCase {
         }
         XCTAssertFalse(other("How's my January budget?", now: Support.date(2027, 1, 10)))
         XCTAssertTrue(other("How's my December budget?", now: Support.date(2027, 1, 10)))
+    }
+
+    // MARK: Round two: parts of a period, recurring days, times of day, the start of a period
+
+    func test_sinceTheStartOfAPeriod() {
+        let year = P(.wholeYear, year: 2026)
+        for question in ["since the beginning of the year", "since the start of the year", "since the first of the year", "since the 1st of this year", "since the start of this year"] {
+            XCTAssertEqual(read("How much \(question)"), .period(year, compare: nil), question)
+        }
+        XCTAssertEqual(read("since the start of last year"), .period(P(.sinceDay, month: 1, day: 1, year: 2025), compare: nil))
+        for question in ["since the start of last month", "since the beginning of last month", "since the first of last month"] {
+            XCTAssertEqual(read("How much \(question)"), .period(P(.sinceDay, month: 11, day: 1, year: 2026), compare: nil), question)
+        }
+        XCTAssertEqual(read("since the start of last month", now: Support.date(2027, 1, 10)), .period(P(.sinceDay, month: 12, day: 1, year: 2026), compare: nil))
+        for question in ["since the start of the week", "since the start of this week"] {
+            XCTAssertEqual(read("How much \(question)"), .period(P(.thisWeek), compare: nil), question)
+        }
+        for question in ["since the start of October", "since the beginning of October", "since the 1st of October", "since the first of October"] {
+            XCTAssertEqual(read("How much \(question)"), .period(P(.sinceDay, month: 10, day: 1), compare: nil), question)
+        }
+        XCTAssertEqual(read("since the start of October 2025"), .period(P(.sinceDay, month: 10, day: 1, year: 2025), compare: nil))
+        XCTAssertEqual(read("since the start of last week"), .refusal(.unsupportedPeriod))
+        XCTAssertEqual(read("since the start of the semester"), .refusal(.unsupportedPeriod))
+    }
+
+    func test_aPartOfAPeriodIsRefusedButAChoiceBetweenPartsIsNot() {
+        for question in [
+            "in the first week of last month", "in the first two weeks of this month", "in the first half of last month", "in the first half of this month",
+            "in the last week of the month", "in the last 10 days of last month", "at the start of last month", "at the beginning of this month",
+            "in the middle of last month", "at the end of the month", "at the end of the year", "at the end of last year", "at the start of the week",
+            "early this month", "late last month", "mid last month", "early this year", "in the first six months of the year", "in the first half of the year",
+            "in the second half of last year", "in the first half of the month",
+        ] {
+            XCTAssertEqual(refusal("How much did I spend \(question)?"), .unsupportedPeriod, question)
+        }
+        for question in [
+            "Which half of the month do I spend more in?", "Do I spend more in the first or second half of the month?",
+            "Is it heavier at the start or end of the month?", "Which week of the month costs most?", "Which days of the month do I spend the most?",
+        ] {
+            XCTAssertNil(refusal(question, intent: .dayPattern), question)
+            XCTAssertNil(refusal(question), question)
+        }
+        // "The first half of last month" is not a day pattern, whatever the model said.
+        XCTAssertEqual(refusal("How much did I spend in the first half of last month?", intent: .dayPattern), nil, "the model's day pattern is its own")
+        XCTAssertFalse(QuestionGrounding.impliesDayPattern("How much did I spend in the first half of last month?"))
+        XCTAssertTrue(QuestionGrounding.impliesDayPattern("Which half of the month do I spend more in?"))
+        XCTAssertFalse(QuestionGrounding.impliesDayPattern("How much did I spend in the first half of the month?"))
+    }
+
+    func test_aRecurringDayOrATimeOfDayIsRefused() {
+        for question in [
+            "on Thursdays", "on weekdays", "on a Friday", "every Friday", "each Friday", "on any Monday", "in the morning", "in the mornings", "in the afternoon",
+            "in the afternoons", "in the evening", "in the evenings", "at night", "this morning", "tonight", "overnight",
+        ] {
+            XCTAssertEqual(refusal("What did I spend \(question)?"), .unsupportedPeriod, question)
+        }
+        for question in ["on Friday", "last Friday", "on Friday's total", "on the 5th", "on a typical day"] {
+            XCTAssertNil(refusal("What did I spend \(question)?"), question)
+        }
+        XCTAssertNil(refusal("Do I spend more on weekdays or weekends?", intent: .dayPattern))
+        XCTAssertNil(refusal("Do I spend more on weekdays or weekends?"))
+    }
+
+    func test_twoRelativePeriodsAreRefusedUnlessItIsAComparison() {
+        for question in ["last month and this month", "today and yesterday", "this week and last week", "this year and last month"] {
+            XCTAssertEqual(refusal("How much did I spend \(question)?"), .unsupportedPeriod, question)
+        }
+        XCTAssertNil(refusal("How much did I spend last month and this month?", intent: .compare))
+        XCTAssertEqual(read("How does this month compare to last month?"), .comparesWithBefore(P(.thisMonth)))
+        XCTAssertEqual(read("Is today more than yesterday?"), .comparesWithBefore(P(.today)))
+        XCTAssertEqual(read("Did I spend more last month than this month?"), .refusal(.unsupportedPeriod), "the other way round is not read as a comparison with the month before")
+        for question in ["How much did I spend this month?", "How much since last month?", "How much did I spend yesterday?", "this month so far, compared to last"] {
+            if case .refusal = read(question) { XCTFail(question) }
+        }
+    }
+
+    func test_forTheYear() {
+        for question in ["for the year", "for the year so far", "so far in the year", "the year so far"] {
+            XCTAssertEqual(read("How much \(question)?"), .period(P(.wholeYear, year: 2026), compare: nil), question)
+        }
+        XCTAssertEqual(QuestionGrounding.lastNMonths("in the last year"), 12)
+        XCTAssertEqual(QuestionGrounding.lastNMonths("over the past year"), 12)
+        XCTAssertEqual(QuestionGrounding.lastNMonths("for the last year"), 12)
+        XCTAssertEqual(QuestionGrounding.lastNDays("the last few days"), 3)
+        XCTAssertEqual(QuestionGrounding.lastNDays("the past few days"), 3)
+        XCTAssertEqual(QuestionGrounding.lastNDays("the last couple of days"), 2)
+        XCTAssertEqual(QuestionGrounding.lastNDays("the past couple of weeks"), 14)
+        XCTAssertEqual(QuestionGrounding.lastNDays("the last few weeks"), 21)
+        XCTAssertNil(QuestionGrounding.lastNDays("the last few months"))
+        XCTAssertNil(QuestionGrounding.lastNDays("the last couple of times"))
+    }
+
+    func test_aBudgetMayLookUpToTheEndOfTheMonth() {
+        func other(_ question: String) -> Bool { QuestionPeriod.namesOtherThanThisMonth(question, now: now, calendar: Support.utc) }
+        for question in [
+            "How much can I spend until the end of the month?", "How much budget is left before the end of the month?", "Will my budget last the month?",
+            "How much is left through the end of this month?", "How much can I spend by the end of the month?", "Will it last until the month is over?",
+            "How much can I spend till the end of this month?",
+        ] { XCTAssertFalse(other(question), question) }
+        for question in [
+            "Did I hit my budget last month?", "How much budget is left before December 10?", "Did I go over budget last Tuesday?", "How's my budget in October?",
+            "How much can I spend until Friday?", "Did I stay on budget last year?", "How much can I spend through next month?", "Did I do well last October?",
+            "Am I on track this week?", "How's my budget since October?",
+        ] { XCTAssertTrue(other(question), question) }
     }
 }

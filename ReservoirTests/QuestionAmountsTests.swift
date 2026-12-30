@@ -59,9 +59,9 @@ final class QuestionAmountsTests: XCTestCase {
     }
 
     func test_aBareNumberNeedsALimitWordBeforeIt() {
-        XCTAssertEqual(amounts("that 84 charge"), A())
-        XCTAssertEqual(amounts("an 84 payment"), A())
-        XCTAssertEqual(amounts("about 84"), A())
+        XCTAssertEqual(amounts("that 84 charge"), A(about: 84), "a number before one charge is that charge's amount")
+        XCTAssertEqual(amounts("an 84 payment"), A(about: 84))
+        XCTAssertEqual(amounts("about 84"), A(about: 84), "about, around, roughly and approximately say it is about that much")
         XCTAssertEqual(amounts("fifty"), A())
         XCTAssertEqual(amounts("I paid 50 for gas"), A())
     }
@@ -96,5 +96,84 @@ private extension QuestionAmounts.Amounts {
         self.about = about
         self.min = min
         self.max = max
+    }
+}
+
+// MARK: - Round two: a store's number is not an amount, a year in a comparison is a year
+
+extension QuestionAmountsTests {
+    private func read(_ question: String, intent: RawQuery.Intent = .total, names: [String] = []) -> QuestionAmounts.Reading {
+        QuestionAmounts.read(question, intent: intent, names: names)
+    }
+
+    private func found(_ question: String, intent: RawQuery.Intent = .total, names: [String] = []) -> A? {
+        guard case .amounts(let found) = read(question, intent: intent, names: names) else { return nil }
+        return found
+    }
+
+    func test_fromAloneAddsNoAmount() {
+        for question in ["charges from 7-Eleven", "charges from seven eleven", "purchases from 5 Guys", "charges from 50", "spending from 20"] {
+            XCTAssertEqual(found(question), A(), question)
+        }
+        XCTAssertEqual(found("charges from $20 to $40"), A(min: 20, max: 40))
+        XCTAssertEqual(found("charges from 20 to 40"), A(min: 20, max: 40))
+    }
+
+    func test_aNumberInAGroundedNameIsNotAnAmount() {
+        XCTAssertEqual(found("charges from 7-Eleven", names: ["7-Eleven"]), A())
+        XCTAssertEqual(found("more than 7-Eleven", names: ["7-Eleven"]), A())
+        XCTAssertEqual(found("over seven eleven", names: ["7-Eleven"]), A())
+        XCTAssertEqual(found("under 5 Guys", names: ["5 Guys"]), A())
+        XCTAssertEqual(found("around 5 Guys", names: ["5 Guys"]), A())
+        XCTAssertEqual(found("5 Guys over $20", names: ["5 Guys"]), A(min: 20))
+    }
+
+    func test_aNumberBeforeANameWordIsNotAnAmountAfterFromAndIsUnclearAfterALimit() {
+        XCTAssertEqual(found("purchases from 5 Guys"), A())
+        XCTAssertEqual(read("more than 7 Eleven"), .unclear)
+        XCTAssertEqual(read("over 5 Guys"), .unclear)
+        XCTAssertEqual(read("around 5 Guys"), .unclear)
+        // An ordinary word or a unit after the number leaves it an amount or a count, as before.
+        XCTAssertEqual(found("over 50 at Target"), A(min: 50))
+        XCTAssertEqual(found("over 50 last month"), A(min: 50))
+        XCTAssertEqual(found("under 30 for coffee"), A(max: 30))
+        XCTAssertEqual(found("over 6 months"), A())
+        XCTAssertEqual(found("around 5 pm"), A())
+    }
+
+    func test_aBareYearInAComparisonIsAYear() {
+        for question in ["between 2025 and 2026", "from 2025 to 2026", "less than 2025", "more than 2024", "over 2025"] {
+            XCTAssertEqual(found(question, intent: .compare), A(), question)
+        }
+        XCTAssertEqual(found("over 2000", intent: .total), A(min: 2000))
+        XCTAssertEqual(found("over 2000", intent: .transactions), A(min: 2000))
+        XCTAssertEqual(found("over $2025", intent: .compare), A(min: 2025))
+        XCTAssertEqual(found("more than 2025 dollars", intent: .compare), A(min: 2025))
+        XCTAssertEqual(found("over $2,025", intent: .compare), A(min: 2025))
+    }
+
+    func test_aroundAboutAndAChargeNoun() {
+        for (question, value) in [
+            ("any charges around 75", 75.0), ("about 20", 20), ("roughly 40 dollars", 40), ("approximately 12", 12), ("what was that 84 charge", 84),
+            ("the 20 payment", 20), ("a 15 purchase", 15), ("an 84 transaction", 84), ("that fifty charge", 50),
+        ] {
+            XCTAssertEqual(found(question), A(about: value), question)
+        }
+        for question in ["about 3 weeks", "around 2 times", "about 10 percent", "about 20%", "that 84 charges", "the 5 purchases", "about a month"] {
+            XCTAssertEqual(found(question), A(), question)
+        }
+    }
+
+    func test_aNumberNothingUsed() {
+        XCTAssertTrue(QuestionAmounts.hasUnusedNumber("how many 20 charges did I have"))
+        XCTAssertTrue(QuestionAmounts.hasUnusedNumber("what was that 84 thing"))
+        for question in [
+            "December 3rd", "on 12/3", "in 2025", "top 5 purchases", "over 100 purchases", "the last 7 days", "3 months ago", "20% off", "December 5", "at 5 pm",
+            "the 15th", "between 20 and 30", "How much did I spend this month?",
+        ] {
+            XCTAssertFalse(QuestionAmounts.hasUnusedNumber(question), question)
+        }
+        XCTAssertFalse(QuestionAmounts.hasUnusedNumber("charges from 7-Eleven", names: ["7-Eleven"]))
+        XCTAssertFalse(QuestionAmounts.hasUnusedNumber("purchases from 5 Guys", names: ["5 Guys"]))
     }
 }

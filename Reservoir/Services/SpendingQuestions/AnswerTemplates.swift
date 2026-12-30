@@ -53,6 +53,10 @@ enum AnswerTemplates {
             fixed("I can only tell you about this month's overall budget.")
         case .unclearAmount:
             fixed("I'm not sure which amount you mean. Try something like \"over 50 dollars\".")
+        case .exclusion:
+            fixed("I can't leave things out of a total yet.")
+        case .notYetSupported:
+            notYetSupported
         }
     }
 
