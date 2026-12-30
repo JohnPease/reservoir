@@ -1437,12 +1437,22 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
     `RawQuery.refusal` by grounding and returned first by the validator. A range or part of a year ("before March",
     "between October and December", "from X to Y", a quarter, a season, a weekend, a holiday, "3 weeks ago", "first
     two weeks of December", "March and April 2025", "since my birthday"): "I can't look at that stretch of time yet."
+    The same goes for a part of a month or year ("the first week of last month", "the first half of this month", "at the end
+    of the year", "early this month", "the first six months of the year"), a recurring day ("on Thursdays", "on weekdays", "on
+    a Friday", "every Friday"), a time of day ("in the morning", "at night", "tonight") and two periods at once ("last month
+    and this month"; "how does this month compare to last month" is read as the comparison it is). A choice between
+    parts ("which half of the month", "weekdays or weekends") is still a day pattern. "Since the start of the year / last month
+    / the week / October" is read ("since the 1st" and "since the start of the month" are the month so far), "a few days"
+    is 3, "a couple of weeks" 14, and "per day / a week / per month" is a rate, an average, which is refused like one.
+    **Leaving things out is refused** ("excluding rent", "not counting rent", "without bills", "except groceries", "besides
+    rent", ...): "I can't leave things out of a total yet." It is checked first, for every intent.
     A period that ended before the first transaction: "I only have spending from June 3, 2026, so I can't answer for
     then" (never "nothing spent"); a comparison whose earlier period starts before the data
     (`.comparisonBeforeData`, one rule shared with the "vs last month" button); a period before the 24-month window
     ("I can only look back as far as January 2025"; one partly inside is cut and said). An amount that cannot be placed
     ("over a couple hundred"): "I'm not sure which amount you mean." A future period, an impossible date and an unknown
-    name keep their sentences. A request to do something ("send $20 to Alex") is still "unsupported question".
+    name keep their sentences. A request to do something ("send $20 to Alex") is still "unsupported question". A budget question may look up to the
+    end of the month ("until the end of the month", "will my budget last the month").
   - **Budget scope.** There is only this month's overall budget, with no history and no category budgets. The period comes
     from the question's words only (none, today, this month or this month's name); any other time, or a category, store or
     account that exists in the data ("budget for groceries", "my Netflix budget", "left for gas"), is "I can only tell you
@@ -1455,13 +1465,19 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
   - **Amounts come from the question.** `QuestionAmounts` reads "$84", "84 dollars", "fifty bucks", "a hundred dollars",
     "$1.5k" and a bare number right after a limit word ("over 50" but not "over 6 months", "more than 3 times" or "over
     20%"): over is a minimum, under a maximum, between both, anything else "about". These replace the model's figures, so
-    a date's digits can never become an amount. They are spoken as "over $500", "under $50", "between $50 and $100" or "of
+    a date's digits can never become an amount, and neither can a number in a store's name ("from 7-Eleven", "from 5 Guys":
+    "from" makes an amount only with a second one, "from $20 to $40") or a bare year in a comparison. "That 84 charge" and
+    "charges around 75" are about that much; "how many 20 charges" is unclear. "Have I spent over $3,000?" limits the total, not
+    each purchase, so it answers the plain total. They are spoken as "over $500", "under $50", "between $50 and $100" or "of
     about $84" (one wording for the speech and the card), and "how many $20 charges" stays a count.
   - **Names are tied to the question.** A spoken name meets its written one ("seven eleven" is 7-Eleven, "door dash" is
     DoorDash: `NameMatcher`'s `respelled` tier), a name a letter or two off or said by a synonym is accepted, and the words
     after at / from / on / for / with / to that are not ordinary words are looked up when the model left them out, so an
     unknown store is refused by name instead of answered as all spending. A merchant found only because the asked name
-    contains it says so ("I didn't find Uber Eats, so this is for Uber."). Bills are "fixed bills" in speech and on the
+    contains it says so ("I didn't find Uber Eats, so this is for Uber."). Every name the question states is used: "groceries at
+    Whole Foods", "Starbucks and Uber" and "at Starbucks with my Chase" add each name (`RawQuery.otherNames`, looked up by the
+    validator; only their count is logged), an unknown one is refused by name, and two of one kind in a comparison are
+    "can't answer that kind of question yet". Bills are "fixed bills" in speech and on the
     card: the app cannot tell a subscription from other fixed bills, so rent is included.
   - **Differences and old cards.** Every "more/less than" is the difference of the two whole-dollar figures said
     (`WholeDifference`), and zero is "about the same". An answer card expires when the calendar day changes (the button
