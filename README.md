@@ -1444,6 +1444,14 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
     parts ("which half of the month", "weekdays or weekends") is still a day pattern. "Since the start of the year / last month
     / the week / October" is read ("since the 1st" and "since the start of the month" are the month so far), "a few days"
     is 3, "a couple of weeks" 14, and "per day / a week / per month" is a rate, an average, which is refused like one.
+    "Ever", "all time" and "in my whole history", with no other period said, look back as far as Reservoir does (the 24
+    months), and the answer says since when; a stated period ("the most I ever spent in October") is kept, and "the month
+    before last" is two months ago.
+    Some kinds of question are declined by name: a share ("what percent of my spending is rent"), the cheapest or the
+    second biggest purchase, a habit ("how much do I usually spend" is an average), two names set against each other ("Starbucks
+    versus Uber", "more at Starbucks or Uber"), filters of two kinds added together ("groceries and Uber"), money Reservoir does
+    not hold ("what did I earn", "my balance", "what do I owe", "how much did I save") and a budget's history ("when did I
+    last go over budget"). Names joined by and / or / a comma with no preposition ("Starbucks and Uber", "food and rent") are all used.
     **Leaving things out is refused** ("excluding rent", "not counting rent", "without bills", "except groceries", "besides
     rent", ...): "I can't leave things out of a total yet." It is checked first, for every intent.
     A period that ended before the first transaction: "I only have spending from June 3, 2026, so I can't answer for
