@@ -114,8 +114,9 @@ a product tradeoff mid-review either.
 this main session:
 - `git status`, `git log --oneline -3` — confirm a real commit exists with the
   content claimed.
-- Rebuild and re-run the full test suite yourself from a clean `DerivedData`
-  (`rm -rf ~/Library/Developer/Xcode/DerivedData/Reservoir-*`) — this has caught
+- Rebuild and re-run the full test suite yourself from a clean build
+  (`xcodebuild clean` with the same scheme and destination first; not `rm -rf` on
+  DerivedData, which stops for JP's approval every time) — this has caught
   false "pre-existing flakiness" claims before. Confirm the pass/fail counts match
   what was reported.
 - Spot-check any specific claim worth doubting (e.g. "this doesn't touch X" —

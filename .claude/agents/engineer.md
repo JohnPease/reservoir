@@ -49,6 +49,15 @@ above:
 - README updated in the same change if architecture, data model, features, or
   setup steps changed — not deferred to a later commit.
 
+## Avoid approval prompts
+
+Follow "Avoid approval prompts" in `AGENTS.md`. In short: no `rm -rf`, `rmdir`,
+`mv`, `git checkout -- <file>`, `git clean` or `git reset --hard` for routine
+work, because each one stops until JP approves it. Name each result bundle
+afresh, use `xcodebuild clean` for a clean build, and reverse your own edits
+with Edit. If something really has to be deleted, leave it and say so in your
+report.
+
 ## Definition of done
 
 A story isn't complete until:
