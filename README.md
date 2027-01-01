@@ -1538,7 +1538,7 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
   timings, token counts (input, output, schema and instructions) and the model's form output for each synthetic phrase, never answers, amounts or
   anything else from the store); a second "Run held-out" button runs `AskHarnessFixtures.heldOut`, wordings nothing
   is tuned against, into `Documents/ask-harness-heldout.json` and "Run held-out 2" runs `AskHarnessFixtures.heldOut2` into `ask-harness-heldout2.json` (the report's `set` field
-  says which list); "Run reviewed" runs `AskHarnessFixtures.reviewed` (about 25 questions: years, since, a week, "which
+  says which list); "Run reviewed" runs `AskHarnessFixtures.reviewed` (30 questions: years, since, a week, "which
   month this year", "last 120 days", before/between, budgets for last month or a category, amounts in digits and words,
   "how many $20 charges", average by category, "most often", "at seven eleven", "Uber Eats", an unknown store) into
   `ask-harness-reviewed.json`, with its own score that is not part of the go/no-go numbers. A fixture can say
