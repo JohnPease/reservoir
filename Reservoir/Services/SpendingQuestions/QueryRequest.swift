@@ -73,6 +73,8 @@ enum Clamp: Equatable, Sendable {
     case startedAtEarliestData(Date)
     /// The period reached back past the 24-month window.
     case limitedTo24Months
+    /// The period began before the 24-month window, so it counts from `Date`, the window's first day.
+    case startedAtWindow(Date)
     /// The month offset or day count was outside its range and was moved to the nearest edge.
     case numberLimited
     case amountRangeSwapped

@@ -344,6 +344,10 @@ enum AnswerTemplates {
             switch clamp {
             case .startedAtEarliestData(let date):
                 return "Your data starts on \(BudgetSummaryCalculator.monthDay(date, calendar: calendar))."
+            case .startedAtWindow(let date):
+                // Where the data really starts is the truer start, even when the window starts earlier.
+                if clamps.contains(where: { if case .startedAtEarliestData = $0 { true } else { false } }) { continue }
+                return "This counts from \(BudgetSummaryCalculator.formatted(date, "MMMM yyyy", calendar: calendar)), as far back as I can look."
             case .limitedTo24Months:
                 return "I can only look back 24 months."
             case .periodDefaulted:

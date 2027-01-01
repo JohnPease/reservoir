@@ -1430,7 +1430,9 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
     "December 3rd, 2025" or "12/3/25", "last October", "since December 3rd", "since October", "since Saturday",
     "since last month", "the week of December 7th", "last 120 days" (up to 730) and "last 3 weeks" are read from the words
     (`.wholeYear`, `.sinceDay`, `.sinceWeekday`, `.weekOfDay` and a `year` on the named month and day). The
-    most-recent-occurrence rule applies only when no year is said. A year is shown in speech and on the card whenever it
+    most-recent-occurrence rule applies only when no year is said ("this December" asked in January is the December just
+    gone, in "this December than last" too; "December this year" is this year's, so it is refused in January as a future
+    month). A year is shown in speech and on the card whenever it
     is not this year, and "which month this year" or "month by month in 2025" is a month-by-month trend over that year
     that stops at the current month.
   - **What is refused, and how.** The sentence for each is in `AnswerTemplates.rejection`; a refusal is set on
@@ -1482,7 +1484,11 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
     DoorDash: `NameMatcher`'s `respelled` tier), a name a letter or two off or said by a synonym is accepted, and the words
     after at / from / on / for / with / to that are not ordinary words are looked up when the model left them out, so an
     unknown store is refused by name instead of answered as all spending. A merchant found only because the asked name
-    contains it says so ("I didn't find Uber Eats, so this is for Uber."). Every name the question states is used: "groceries at
+    contains it says so ("I didn't find Uber Eats, so this is for Uber."); so does a category or account found only inside
+    the asked name ("Ace Hardware" answered for the Hardware category), except when the rest of the words only describe the
+    kind of thing ("coffee shops", "my Chase card": `QueryValidator.kindOfThingWords`) or a list's parts each matched. A
+    period that starts before the 24-month window is cut to it and says where it counts from ("This counts from February
+    2025, as far back as I can look.", `Clamp.startedAtWindow`), unless the data starts later, which is said instead. Every name the question states is used: "groceries at
     Whole Foods", "Starbucks and Uber" and "at Starbucks with my Chase" add each name (`RawQuery.otherNames`, looked up by the
     validator; only their count is logged), an unknown one is refused by name, and two of one kind in a comparison are
     "can't answer that kind of question yet". Bills are "fixed bills" in speech and on the
@@ -1541,7 +1547,7 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
   says which list); "Run reviewed" runs `AskHarnessFixtures.reviewed` (30 questions: years, since, a week, "which
   month this year", "last 120 days", before/between, budgets for last month or a category, amounts in digits and words,
   "how many $20 charges", average by category, "most often", "at seven eleven", "Uber Eats", an unknown store) into
-  `ask-harness-reviewed.json`, with its own score that is not part of the go/no-go numbers. A fixture can say
+  `ask-harness-reviewed.json` (each outcome also carries the refusal's kind and the adjustments' case names, never a name, amount or date; an expected period is cut to the 24-month window before it is compared, and a fixture that expects `nameNotFound` also passes when the answer says the name was not found), with its own score that is not part of the go/no-go numbers. A fixture can say
   `endToEndRejection`: end to end it passes only if refused that way. The earlier scores did not cover this: the
   last-month budget items (28, in all three lists) passed while being answered for this month, so they now expect
   `.budgetScope` (and item 49 `.unsupportedPeriod`), annotated without editing any phrase or raw expectation, and a
@@ -1837,6 +1843,9 @@ push, server or `BGProcessingTask`.
   4. Compare 10 spoken numbers with Spending by category and Today.
   5. "How has my Amazon spending changed over 6 months?": ask it by voice, then compare the bars with the merchant's
      charges (Open, then the months) for two of the months.
+- Ask Reservoir run-7 fixes (9li.10): `ReviewedQuestionsRunSevenTests` covers "this December" in January and on December 25, a year cut
+  by the window, and a category or account found inside a store name; `AskHarnessScoringTests` and `HarnessReportTests` cover the
+  harness scoring and the report's refusal kinds and adjustment names.
 - Ask Reservoir review fixes (9li.9): `ReviewedQuestionTests` runs each review finding's exact question with the form the model
   plausibly gives (wrong forms too) to the exact spoken sentence, in UTC, three other time zones and January;
   `QuestionPeriodTests`, `YearAndSincePeriodTests`, `QuestionAmountsTests`, `QuestionNamesTests` and `MeasureAndBudgetTests` cover each

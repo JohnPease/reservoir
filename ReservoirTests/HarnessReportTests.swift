@@ -133,6 +133,36 @@ final class HarnessReportTests: XCTestCase {
         XCTAssertEqual((root["score"] as? [String: Any])?["passed"] as? Int, 1, "the raw score stays")
     }
 
+    func test_reportCarriesTheRefusalKindAndAdjustmentNamesOnly() throws {
+        let rows = SpendingTestSupport.sampleRows + [SpendingTestSupport.row(12, 5, 40, "Quuxville Hardware Co", category: "HOME_IMPROVEMENT", detailed: "HOME_IMPROVEMENT_HARDWARE")]
+        let dataset = SpendingTestSupport.dataset(rows)
+        let model = AskHarnessModel(
+            service: LiveSpendingAnswerService(datasetProvider: { dataset }),
+            now: { SpendingTestSupport.now }, calendar: SpendingTestSupport.utc, reportDirectory: nil
+        )
+        func outcome(_ raw: RawQuery) -> HarnessOutcome {
+            var trace = SpendingAnswerTrace.fixed(SpendingAnswer(spoken: "x", card: AnswerCard(title: "t")), failure: "none")
+            trace.failure = nil
+            trace.raw = raw
+            trace.validation = QueryValidator.validate(raw, in: dataset)
+            return model.outcome(for: fixture(1, RawQueryExpectation(intent: .total)), trace: trace)
+        }
+        let answered = outcome(RawQuery(intent: .total, merchantText: "Acme Hardware"))
+        let refused = outcome(RawQuery(intent: .total, merchantText: "Zzyzx Yachts"))
+        XCTAssertEqual(answered.adjustments, ["periodDefaulted", "nameKindSwapped", "nameBroadened"])
+        XCTAssertNil(answered.refusalKind)
+        XCTAssertEqual(refused.refusalKind, .nameNotFound)
+        XCTAssertEqual(refused.adjustments, [])
+        let report = HarnessReport(outcomes: [answered, refused], generatedAt: Date(timeIntervalSince1970: 0), appBuild: "1", osVersion: "x")
+        let encoded = try XCTUnwrap(json(report)["outcomes"] as? [[String: Any]])
+        XCTAssertEqual(encoded[0]["adjustments"] as? [String], ["periodDefaulted", "nameKindSwapped", "nameBroadened"])
+        XCTAssertEqual(encoded[1]["refusalKind"] as? String, "nameNotFound")
+        let text = try XCTUnwrap(String(data: report.jsonData(), encoding: .utf8))
+        XCTAssertFalse(text.contains("Hardware Co"), "no name found in the store")
+        XCTAssertFalse(text.contains("Yachts, so"), "no note text")
+        XCTAssertFalse(text.contains("2026-12"), "no date")
+    }
+
     func test_reportNamesTheSetItCameFrom() throws {
         let held = HarnessReport(outcomes: [], set: .heldOut, generatedAt: Date(timeIntervalSince1970: 0), appBuild: "1", osVersion: "x")
         XCTAssertEqual(try json(held)["set"] as? String, "heldOut")

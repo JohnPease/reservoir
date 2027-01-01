@@ -65,6 +65,7 @@ extension Clamp {
         case .periodDefaulted: "periodDefaulted"
         case .startedAtEarliestData: "startedAtEarliestData"
         case .limitedTo24Months: "limitedTo24Months"
+        case .startedAtWindow: "startedAtWindow"
         case .numberLimited: "numberLimited"
         case .amountRangeSwapped: "amountRangeSwapped"
         case .limitChanged: "limitChanged"

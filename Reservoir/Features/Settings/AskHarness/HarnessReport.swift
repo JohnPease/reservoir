@@ -86,6 +86,10 @@ struct HarnessReport: Encodable {
         var endToEndFailedFields: [String]
         /// The refusal the fixture expects, as a case name; nil when it expects an answer.
         var expectedRejection: String?
+        /// The refusal the validator gave, as a case name, and the case names of the adjustments it
+        /// made to the request. Never a name, an amount or a date.
+        var refusalKind: String?
+        var adjustments: [String]
         var failure: String?
         var seconds: Double?
         var inputTokens: Int?
@@ -123,7 +127,8 @@ struct HarnessReport: Encodable {
                 nameItem: expected.merchantText != nil || expected.categoryText != nil || expected.accountText != nil,
                 passed: outcome.passed, endToEndPassed: outcome.endToEndPassed,
                 endToEndFailedFields: outcome.endToEndDifferences ?? [],
-                expectedRejection: outcome.fixture.endToEndRejection?.rawValue, failure: outcome.failure, seconds: outcome.seconds,
+                expectedRejection: outcome.fixture.endToEndRejection?.rawValue,
+                refusalKind: outcome.refusalKind?.rawValue, adjustments: outcome.adjustments, failure: outcome.failure, seconds: outcome.seconds,
                 inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens,
                 differences: outcome.differences.map { Difference(field: $0.field, expected: $0.expected, actual: $0.actual) },
                 produced: outcome.produced.map {

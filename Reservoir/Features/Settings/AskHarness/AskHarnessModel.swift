@@ -125,7 +125,9 @@ final class AskHarnessModel {
                     expected: fixture.expected, validation: $0, rejection: fixture.endToEndRejection,
                     acceptsNameNotFound: fixture.acceptsNameNotFound, now: now(), calendar: calendar
                 )
-            }
+            },
+            refusalKind: trace.validation.flatMap { if case .rejected(let why) = $0 { why.kind } else { nil } },
+            adjustments: trace.validation.map { if case .valid(let request) = $0 { request.clamps.map(\.logName) } else { [] } } ?? []
         )
     }
 }

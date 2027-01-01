@@ -85,7 +85,7 @@ enum QueryValidator {
                 if period.end <= windowStart { return .failure(.beforeWindow(windowStart)) }
                 if period.start < windowStart {
                     period.start = windowStart
-                    clamps.append(.limitedTo24Months)
+                    clamps.append(.startedAtWindow(windowStart))
                 }
             }
             if let earliest = dataset.earliestDate {
@@ -99,9 +99,11 @@ enum QueryValidator {
     }
 
     /// The first day of the 24-month window: the current month and the 23 before it.
-    private static func windowStart(_ dataset: SpendingDataset) -> Date? {
-        let calendar = dataset.calendar
-        guard let monthStart = calendar.dateInterval(of: .month, for: dataset.now)?.start else { return nil }
+    private static func windowStart(_ dataset: SpendingDataset) -> Date? { windowStart(now: dataset.now, calendar: dataset.calendar) }
+
+    /// The window's first day for `now`; the harness cuts an expected period to it the same way.
+    static func windowStart(now: Date, calendar: Calendar) -> Date? {
+        guard let monthStart = calendar.dateInterval(of: .month, for: now)?.start else { return nil }
         return calendar.date(byAdding: .month, value: -(PeriodResolver.windowMonths - 1), to: monthStart)
     }
 
@@ -139,6 +141,9 @@ enum QueryValidator {
         var merchantFoundFor = merchantFound == nil ? nil : merchantText
         var categoryFound = categoryText.flatMap { matchCategories($0, in: categories) }
         var accountFound = accountText.flatMap(matchAccounts)
+        /// The texts the categories and accounts were found for, which can be a word the model put in another field.
+        var categoryFoundFor = categoryFound == nil ? nil : categoryText
+        var accountFoundFor = accountFound == nil ? nil : accountText
         var movedOut: Set<QueryRejection.NameKind> = []
 
         // A word that is a category's own name, found only loosely as a merchant ("food" inside "Whole Foods"),
@@ -146,6 +151,7 @@ enum QueryValidator {
         if let text = merchantText, categoryText == nil, let merchant = merchantFound, merchant.kind != .exact,
            let category = matchCategories(text, in: categories), category.kind < merchant.kind {
             categoryFound = category
+            categoryFoundFor = text
             merchantFound = nil
             merchantFoundFor = nil
             movedOut.insert(.merchant)
@@ -153,9 +159,11 @@ enum QueryValidator {
         if let text = merchantText, merchantFound == nil {
             if categoryText == nil, let found = matchCategories(text, in: categories) {
                 categoryFound = found
+                categoryFoundFor = text
                 movedOut.insert(.merchant)
             } else if accountText == nil, let found = matchAccounts(text) {
                 accountFound = found
+                accountFoundFor = text
                 movedOut.insert(.merchant)
             }
         }
@@ -183,8 +191,10 @@ enum QueryValidator {
         if let found = categoryFound {
             filters.categories = found.matches.map(\.value)
             filters.categoryMatch = found.kind
+            if let asked = categoryFoundFor, let note = broadening(of: asked, by: found) { clamps.append(note) }
         }
         if let found = accountFound {
+            if let asked = accountFoundFor, let note = accountBroadening(of: asked, by: found, accounts) { clamps.append(note) }
             filters.accountIDs = found.matches.map(\.value)
             let matched = found.matches.compactMap { match in known.first { $0.id == match.value } }
             filters.accountNames = matched.map(accountLabel)
@@ -195,17 +205,44 @@ enum QueryValidator {
         return nil
     }
 
-    /// A note when the merchants were found only because the asked name contains theirs ("Uber Eats"
-    /// asked, "Uber" found): the answer is for those, and says so. Not when the names found say every word
-    /// that was asked ("Starbucks and Uber" found as Starbucks and Uber).
-    private static func broadening(of asked: String, by found: NameMatcher.Matches<String>) -> Clamp? {
-        guard found.kind == .contains else { return nil }
-        let used = found.matches.map(\.name).filter { NameMatcher.isBroader(asked, than: $0) }
+    /// Words that only say what kind of thing a name is, so a name left with just these is not a name that was missed
+    /// ("coffee shops" is the Coffee category, "my Chase card" the Chase account). Kept small and in one place.
+    private static let kindOfThingWords: Set<String> = [
+        "shop", "shops", "store", "stores", "station", "stations", "place", "places", "spending", "purchase", "purchases",
+        "bill", "bills", "payment", "payments", "my", "the", "card", "cards", "account", "accounts", "ending", "in",
+    ]
+
+    /// A note when a name was found only because the asked text contains it ("Uber Eats" asked, the merchant "Uber"
+    /// found; "Ace Hardware" asked, the category Hardware): the answer is for what was found, and says so. Not when what
+    /// was found says every word that was asked, or the rest only describes the kind of thing ("coffee shops"), and
+    /// not for a list ("gas and groceries") whose parts each matched on their own.
+    private static func broadening(
+        of asked: String, spoken: String? = nil, names: [String], kind: NameMatcher.Kind, isList: Bool = false
+    ) -> Clamp? {
+        guard kind == .contains, !isList else { return nil }
+        let used = names.filter { NameMatcher.isBroader(asked, than: $0) }
         guard !used.isEmpty else { return nil }
-        let said = Set(NameMatcher.normalized(used.joined(separator: " ")).split(separator: " "))
-        let wanted = NameMatcher.normalized(asked).split(separator: " ").filter { !["and", "or"].contains($0) }
-        if wanted.allSatisfy(said.contains) { return nil }
-        return .nameBroadened(asked: asked, used: AnswerTemplates.namedList(used))
+        let said = NameMatcher.normalized(used.joined(separator: " ")).split(separator: " ").map(String.init)
+        let wanted = NameMatcher.normalized(asked).split(separator: " ").map(String.init).filter { !["and", "or"].contains($0) }
+        let covered = wanted.allSatisfy { word in
+            kindOfThingWords.contains(word) || said.contains { word.hasPrefix($0) || $0.hasPrefix(word) }
+        }
+        return covered ? nil : .nameBroadened(asked: spoken ?? asked, used: AnswerTemplates.namedList(used))
+    }
+
+    private static func broadening(of asked: String, by found: NameMatcher.Matches<String>) -> Clamp? {
+        broadening(of: asked, names: found.matches.map(\.name), kind: found.kind)
+    }
+
+    private static func broadening(of asked: String, by found: NameMatcher.Matches<ResolvedFilters.CategoryMatch>) -> Clamp? {
+        broadening(of: asked, names: found.matches.map(\.value.name), kind: found.kind, isList: categoryParts(asked).count > 1)
+    }
+
+    /// The accounts are matched on the text without "my", "card" and the like, so that is what is compared.
+    private static func accountBroadening(of asked: String, by found: NameMatcher.Matches<String>, _ accounts: [(name: String, value: String)]) -> Clamp? {
+        let names = found.matches.flatMap { match in accounts.filter { $0.value == match.value }.map(\.name) }
+        let contained = names.filter { NameMatcher.isBroader(accountQuery(asked), than: $0) }
+        return broadening(of: accountQuery(asked), spoken: asked, names: contained, kind: found.kind)
     }
 
     /// The other names the question states ("Whole Foods" in "groceries at Whole Foods", "Uber" in "Starbucks
@@ -232,11 +269,13 @@ enum QueryValidator {
             filters.merchantMatch = max(filters.merchantMatch ?? found.kind, found.kind)
             if let note = broadening(of: name, by: found) { clamps.append(note) }
         }
-        func addCategories(_ found: NameMatcher.Matches<ResolvedFilters.CategoryMatch>) {
+        func addCategories(_ found: NameMatcher.Matches<ResolvedFilters.CategoryMatch>, asked name: String) {
+            if let note = broadening(of: name, by: found) { clamps.append(note) }
             for match in found.matches where !filters.categories.contains(match.value) { filters.categories.append(match.value) }
             filters.categoryMatch = max(filters.categoryMatch ?? found.kind, found.kind)
         }
-        func addAccounts(_ found: NameMatcher.Matches<String>) {
+        func addAccounts(_ found: NameMatcher.Matches<String>, asked name: String) {
+            if let note = accountBroadening(of: name, by: found, accounts) { clamps.append(note) }
             for match in found.matches where !filters.accountIDs.contains(match.value) { filters.accountIDs.append(match.value) }
             let matched = filters.accountIDs.compactMap { id in known.first { $0.id == id } }
             filters.accountNames = matched.map(accountLabel)
@@ -256,9 +295,9 @@ enum QueryValidator {
                 case .merchant:
                     if let found = NameMatcher.match(name, in: merchants) { addMerchants(found, asked: name); kind = .merchant }
                 case .category:
-                    if let found = matchCategories(name, in: categories) { addCategories(found); kind = .category }
+                    if let found = matchCategories(name, in: categories) { addCategories(found, asked: name); kind = .category }
                 case .account:
-                    if let found = matchAccounts(name, in: accounts) { addAccounts(found); kind = .account }
+                    if let found = matchAccounts(name, in: accounts) { addAccounts(found, asked: name); kind = .account }
                 }
             }
             guard let kind else { return .nameNotFound(other.afterMy ? .account : .merchant, text: name) }
@@ -300,14 +339,19 @@ enum QueryValidator {
     /// drink" or "gas and groceries" is split into parts that must each match, and the filter is
     /// their union; if a part matches nothing there is no match (a whole-text "contains"
     /// match would otherwise swallow all but one of the parts).
+    /// "gas and groceries", "food, drink" and "gas & groceries" as their parts.
+    private static func categoryParts(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "&", with: ",").replacingOccurrences(of: "/", with: ",")
+            .replacingOccurrences(of: " and ", with: ",", options: .caseInsensitive)
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
     private static func matchCategories(
         _ text: String, in candidates: [(name: String, value: ResolvedFilters.CategoryMatch)]
     ) -> NameMatcher.Matches<ResolvedFilters.CategoryMatch>? {
         let whole = NameMatcher.match(text, in: candidates, useSynonyms: true)
         if whole?.kind == .exact { return whole }
-        let parts = text.replacingOccurrences(of: "&", with: ",").replacingOccurrences(of: "/", with: ",")
-            .replacingOccurrences(of: " and ", with: ",", options: .caseInsensitive)
-            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let parts = categoryParts(text)
         guard parts.count > 1 else { return whole }
         var all: [NameMatcher.Match<ResolvedFilters.CategoryMatch>] = []
         var weakest = NameMatcher.Kind.exact

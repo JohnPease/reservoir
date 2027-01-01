@@ -105,6 +105,8 @@ enum QuestionPeriod {
         var month: Int?
         /// The words state which year (a number, "last year", "last October").
         var hasYear: Bool
+        /// "this" or "last" directly before the month, with no year said: the year was worked out from it.
+        var modifier: String?
     }
 
     private struct Reader {
@@ -466,8 +468,18 @@ enum QuestionPeriod {
                     found.append(Mention(period: RawQuery.Period(.wholeYear, year: year), month: nil, hasYear: true))
                 }
             }
+            // "This December" and "last December" in the same question are two Decembers, a year apart, even in
+            // January, when the December just gone is both.
+            for last in found.indices where found[last].modifier == "last" {
+                guard let this = found.firstIndex(where: { $0.modifier == "this" && $0.period == found[last].period }),
+                      let year = found[this].period.year else { continue }
+                found[last].period.year = year - 1
+            }
             return found
         }
+
+        /// The latest `month` that has started: "this December" asked in January is the December just gone.
+        private func latestStarted(_ month: Int) -> Int { month <= nowMonth ? nowYear : nowYear - 1 }
 
         private func monthMention(_ month: Int, at index: Int, consumed: inout Set<Int>) -> Mention {
             var day: Int?
@@ -487,6 +499,7 @@ enum QuestionPeriod {
                 next += 1
             }
             var year = years[next]
+            var modifier: String?
             if year != nil {
                 consumed.insert(next)
             } else if let modifier = word(next), ["last", "this"].contains(modifier), word(next + 1) == "year" {
@@ -495,12 +508,14 @@ enum QuestionPeriod {
                 consumed.insert(next + 1)
             } else if day == nil, word(index - 1) == "last" {
                 year = month < nowMonth ? nowYear : nowYear - 1
+                modifier = "last"
             } else if word(index - 1) == "this" {
-                year = nowYear
+                year = latestStarted(month)
+                modifier = "this"
             }
             let period = day.map { RawQuery.Period(.namedDay, month: month, day: $0, year: year) }
                 ?? RawQuery.Period(.namedMonth, month: month, year: year)
-            return Mention(period: period, month: month, hasYear: year != nil)
+            return Mention(period: period, month: month, hasYear: year != nil, modifier: modifier)
         }
 
         /// "this year", "so far this year", "year to date", "last year": the year they name; nil for
@@ -557,9 +572,11 @@ enum QuestionPeriod {
                 return next == "year" || next == t[index]
             }
             guard hasThis, hasLast else { return nil }
+            // "This December" is the latest one that has started; "December this year" is this year's, as said.
+            let year = word(index - 1) == "this" ? latestStarted(month) : nowYear
             return (
-                RawQuery.Period(.namedMonth, month: month, year: nowYear),
-                RawQuery.Period(.namedMonth, month: month, year: nowYear - 1)
+                RawQuery.Period(.namedMonth, month: month, year: year),
+                RawQuery.Period(.namedMonth, month: month, year: year - 1)
             )
         }
 

@@ -274,6 +274,42 @@ final class AskHarnessScoringTests: XCTestCase {
         XCTAssertEqual(score(RawQuery(intent: .total, refusal: .unsupportedPeriod), expects: nil, orNameNotFound: true, intent: .total), ["rejected"])
     }
 
+    func test_anExpectedPeriodIsCutToTheWindowLikeTheValidatorDoes() {
+        // On January 1, 2027 the window starts on February 1, 2025, so "in 2025" is right when it counts from there.
+        let now = ReviewedData.dataset(now: (2027, 1, 1)).now
+        let data = ReviewedData.dataset(now: (2027, 1, 1))
+        let expected = RawQueryExpectation(intent: .total, period: P(.wholeYear, year: 2025), year: 2025)
+        func score(_ raw: RawQuery) -> [String] {
+            HarnessScoring.endToEndDifferences(
+                expected: expected, validation: QueryValidator.validate(raw, in: data), now: now, calendar: Support.utc
+            )
+        }
+        XCTAssertEqual(score(RawQuery(intent: .total, period: P(.wholeYear, year: 2025))), [])
+        XCTAssertEqual(score(RawQuery(intent: .total, period: P(.wholeYear, year: 2026))), ["period", "year"])
+        XCTAssertEqual(score(RawQuery(intent: .total, period: P(.namedMonth, month: 3, year: 2025))), ["period"],
+                       "a month is not the part of the year inside the window")
+        XCTAssertEqual(score(RawQuery(intent: .total, period: P(.sinceDay, month: 6, day: 1, year: 2025))), ["period"])
+    }
+
+    func test_aBroadenedNameCountsAsNameNotFoundOnlyWhenTheAnswerSaysSo() {
+        let rows = Support.sampleRows + [Support.row(12, 5, 40, "Lowes", category: "HOME_IMPROVEMENT", detailed: "HOME_IMPROVEMENT_HARDWARE")]
+        let data = Support.dataset(rows)
+        func score(_ raw: RawQuery, rejection: QueryRejection.Kind?, orNameNotFound: Bool = false) -> [String] {
+            HarnessScoring.endToEndDifferences(
+                expected: RawQueryExpectation(intent: .total), validation: QueryValidator.validate(raw, in: data), rejection: rejection,
+                acceptsNameNotFound: orNameNotFound, now: Support.now, calendar: Support.utc
+            )
+        }
+        let broadened = RawQuery(intent: .total, merchantText: "Ace Hardware")
+        XCTAssertEqual(score(broadened, rejection: .nameNotFound), [], "the answer says the name was not found")
+        XCTAssertEqual(score(broadened, rejection: nil, orNameNotFound: true), [])
+        XCTAssertEqual(score(broadened, rejection: nil), [], "an answer for what was found matches the expected fields")
+        XCTAssertEqual(score(RawQuery(intent: .total, merchantText: "Starbucks"), rejection: .nameNotFound), ["notRejected"],
+                       "an answer with no such note is not a refusal")
+        XCTAssertEqual(score(RawQuery(intent: .total, categoryText: "Coffee"), rejection: .nameNotFound), ["notRejected"])
+        XCTAssertEqual(score(RawQuery(intent: .total, merchantText: "Zzyzx"), rejection: .nameNotFound), [])
+    }
+
     func test_endToEndChecksAmountsAndTheYearOfAPeriod() {
         let expected = RawQueryExpectation(intent: .transactions, minAmount: 500, maxAmount: 800, year: 2026)
         XCTAssertEqual(endToEnd(expected, RawQuery(intent: .transactions, minAmount: 500, maxAmount: 800)), [])

@@ -49,6 +49,10 @@ struct HarnessOutcome: Identifiable {
     /// that refusal (`HarnessFixture.endToEndRejection`). Field names only: nothing resolved from
     /// the store is kept.
     var endToEndDifferences: [String]?
+    /// The kind of refusal the validator gave, and the case names of the adjustments it made to the
+    /// request. Names of cases only: no names, amounts or dates.
+    var refusalKind: QueryRejection.Kind?
+    var adjustments: [String] = []
     var passed: Bool { failure == nil && differences.isEmpty }
     /// Whether the question would have been answered as expected after the app's own validation.
     var endToEndPassed: Bool { failure == nil && endToEndDifferences?.isEmpty == true }
@@ -129,15 +133,22 @@ enum HarnessScoring {
             if actual == .unsupportedQuestion, expected.intent == .unsupported { return [] }
             return ["rejected"]
         }
+        // A name that was not found and is answered with "I didn't find X, so this is for Y" was still said.
+        let saysNameNotFound = request.clamps.contains { if case .nameBroadened = $0 { true } else { false } }
+        if saysNameNotFound, rejection == .nameNotFound || acceptsNameNotFound { return [] }
         if rejection != nil { return ["notRejected"] }
         var found: [String] = []
         func check<T: Equatable>(_ field: String, _ want: T?, _ got: T) {
             if let want, want != got { found.append(field) }
         }
+        /// The validator starts a period no earlier than the window, so "in 2025" is right when it covers what of 2025 is inside.
+        func cutToWindow(_ start: Date) -> Date {
+            QueryValidator.windowStart(now: now, calendar: calendar).map { max(start, $0) } ?? start
+        }
         func checkPeriod(_ field: String, _ want: RawQuery.Period?, _ got: ResolvedPeriod?) {
             guard let want else { return }
             if case .success(let resolved) = PeriodResolver.resolve(thisYear(want, now: now, calendar: calendar), now: now, calendar: calendar),
-               let got, resolved.period.start == got.start, resolved.period.end == got.end { return }
+               let got, cutToWindow(resolved.period.start) == got.start, resolved.period.end == got.end { return }
             found.append(field)
         }
         func checkNames(_ field: String, _ accepted: [String]?, _ resolved: [String]) {
