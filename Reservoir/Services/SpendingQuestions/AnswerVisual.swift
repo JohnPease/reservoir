@@ -233,9 +233,13 @@ extension AnswerVisual {
         /// How many bars apart two amounts must be to stay readable.
         var minimumAmountGap: Int { minimumAmountGap(isCompact: false) }
 
-        /// The same at larger text, where an amount is about 62 pt wide rather than 48.
+        /// The same at larger text, where an amount is about 62 pt wide rather than 48. The last amount
+        /// ends at the edge of its column instead of being centred on it, so it reaches further back
+        /// towards the highest; 4 pt is kept clear between the two.
         func minimumAmountGap(isCompact: Bool) -> Int {
-            max(1, Int((Double(bars.count) * (isCompact ? 62 : 48) / 317).rounded(.up)))
+            let amountWidth: Double = isCompact ? 62 : 48
+            let columnWidth = 317 / Double(max(bars.count, 1))
+            return max(1, Int(((amountWidth * 1.5 + 4) / columnWidth - 0.5).rounded(.up)))
         }
 
         /// Every month label up to 12 bars; past 12, every third counting back from the last.
