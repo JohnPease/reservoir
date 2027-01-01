@@ -22,19 +22,36 @@ Shell commands like `cp`, `mv`, and `rm` may be aliased to include `-i` (interac
 ```bash
 # Force overwrite without prompting
 cp -f source dest           # NOT: cp source dest
-mv -f source dest           # NOT: mv source dest
 rm -f file                  # NOT: rm file
 
 # For recursive operations
-rm -rf directory            # NOT: rm -r directory
 cp -rf source dest          # NOT: cp -r source dest
 ```
+
+`mv` and `rm -rf` are left out on purpose: see "Avoid approval prompts" below.
 
 **Other commands that may prompt:**
 - `scp` - use `-o BatchMode=yes` for non-interactive
 - `ssh` - use `-o BatchMode=yes` to fail instead of prompting
 - `apt-get` - use `-y` flag
 - `brew` - use `HOMEBREW_NO_AUTO_UPDATE=1` env var
+
+## Avoid approval prompts
+
+JP's settings ask for approval every time an agent runs `rm -rf`, `rmdir`, `mv`,
+`git checkout -- <file>`, `git clean` or `git reset --hard`, and each prompt stops the work until
+JP answers. Do not use them for routine work:
+
+- **Test results and exports:** give each run a new name, e.g.
+  `-resultBundlePath "<scratch>/unit-$(date +%H%M%S).xcresult"`, and leave the old ones.
+- **Clean build:** `xcodebuild clean` with the scheme and destination being tested, not deleting
+  DerivedData.
+- **Undoing your own edit:** reverse it with the Edit tool.
+- **Renaming a tracked file:** `git mv`.
+
+Do not get around a prompt with another way of deleting (`find -delete`, a Python script). If
+something really has to be deleted, do it once at the end and say why. Put this rule in the brief
+of any subagent whose own instructions do not already have it.
 
 <!-- BEGIN BEADS INTEGRATION -->
 ## Issue Tracking with bd (beads)

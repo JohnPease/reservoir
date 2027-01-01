@@ -10,7 +10,7 @@ struct ReservoirApp: App {
     @State private var stack: AppDataStack
 
     init() {
-        _stack = State(initialValue: AppDataStack(beforeServices: {
+        let stack = AppDataStack(beforeServices: {
             #if DEBUG
             UITestScenario.resetPlaidKeychainIfRequested()
             UITestScenario.resetPlaidEnvironmentIfRequested()
@@ -21,7 +21,11 @@ struct ReservoirApp: App {
             UITestScenario.seedLinkedAccountIfRequested()
             UITestScenario.seedPlaidTokenIfRequested()
             #endif
-        }))
+        })
+        _stack = State(initialValue: stack)
+        // "Ask Reservoir" (reservoir-9li) answers from this same stack, so a store recovered later
+        // is the one it reads. Must run at launch: Siri can start the app just for the intent.
+        if #available(iOS 27.0, *) { SpendingAnswerRegistration.register(stack: stack) }
     }
 
     var body: some Scene {

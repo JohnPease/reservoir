@@ -42,6 +42,14 @@ just background it yourself with `&`/`nohup`.
 - If `test-status.sh` reports `RUNNING BUT LIKELY STALLED`, kill the PID it
   names and retry via `run-tests.sh` rather than waiting indefinitely.
 
+## Avoid approval prompts
+
+Follow "Avoid approval prompts" in `AGENTS.md`. In short: no `rm -rf`, `rmdir`,
+`mv`, `git checkout -- <file>`, `git clean` or `git reset --hard` for routine
+work, because each one stops until JP approves it. Leave old test results where
+they are, and use `xcodebuild clean` for a clean build. If something really has
+to be deleted, leave it and say so in your report.
+
 ## Standards enforcement (STANDARDS.md)
 
 You are the check on `STANDARDS.md` compliance before a story is considered

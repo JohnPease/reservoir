@@ -6,15 +6,14 @@ import SwiftUI
 struct MonthHeadingCard: View {
     let transactions: [SpendTransaction]
     let referenceDate: Date
+    var calendar: Calendar = .current
 
     var body: some View {
         let entries = transactions.map(CategorySpendCalculator.Entry.init)
         let callouts = CategorySpendCalculator.callouts(month: referenceDate, entries: entries, now: referenceDate)
         let projections = CategorySpendCalculator.projections(month: referenceDate, entries: entries, now: referenceDate)
         if !callouts.isEmpty || !projections.isEmpty {
-            NavigationLink {
-                CategoryBreakdownView()
-            } label: {
+            NavigationLink(value: AppRoute.categories(month: .init(containing: referenceDate, calendar: calendar))) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Where the month is heading")
