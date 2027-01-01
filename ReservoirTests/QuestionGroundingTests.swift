@@ -301,6 +301,60 @@ final class QuestionGroundingTests: XCTestCase {
         }
     }
 
+    func test_aShareAHabitAndTheNthBiggest() {
+        for question in ["What percent of my spending is rent?", "percentage", "What share of my spending is rent?", "fraction of it", "a proportion of it", "Is rent 50% of it?"] {
+            XCTAssertTrue(G.asksForAShare(question, grounded: []), question)
+            XCTAssertEqual(refine(RawQuery(intent: .total), question).refusal, .notYetSupported, question)
+        }
+        XCTAssertFalse(G.asksForAShare("What did I spend at Percent Coffee?", grounded: ["Percent Coffee"]))
+        XCTAssertFalse(G.asksForAShare("What did I spend at Percent Coffee?", grounded: []), "a name slot")
+        XCTAssertEqual(G.askedMeasure("How much do I usually spend?"), .average)
+        XCTAssertEqual(G.askedMeasure("How much do I normally spend?"), .average)
+        XCTAssertEqual(G.askedMeasure("How much do I typically spend?"), .average)
+        XCTAssertEqual(G.askedMeasure("How much do I generally spend?"), .average)
+        for question in ["What's my second biggest purchase?", "my third largest charge", "the 4th most expensive purchase", "fifth highest", "2nd priciest"] {
+            XCTAssertTrue(G.asksForTheNthBiggest(question), question)
+        }
+        for question in ["What's my biggest purchase?", "my second purchase", "the second most recent", "top 5 purchases", "the first biggest"] {
+            XCTAssertFalse(G.asksForTheNthBiggest(question), question)
+        }
+        XCTAssertTrue(G.asksForTheSmallestPurchases("What are my cheapest purchases?", intent: .total))
+        XCTAssertTrue(G.asksForTheSmallestPurchases("What are my smallest?", intent: .transactions))
+        XCTAssertTrue(G.asksForTheSmallestPurchases("my least expensive charge", intent: .total))
+        XCTAssertFalse(G.asksForTheSmallestPurchases("Which category did I spend the least on?", intent: .breakdown))
+        XCTAssertFalse(G.asksForTheSmallestPurchases("purchases of at least $50", intent: .total))
+    }
+
+    func test_moneyThatIsNotSpending() {
+        for question in [
+            "How much did I earn?", "my income", "What's my balance?", "my net worth", "What do I owe?", "what I owed", "How much did I get refunded?",
+            "How much did I get back?", "How much did I save?", "How much did I make?", "How much money do I make?", "my refunds",
+        ] {
+            XCTAssertTrue(G.asksAboutOtherMoney(question, grounded: [], isBudget: false), question)
+        }
+        for question in [
+            "How do I get back on track?", "How many purchases did I make?", "What purchases did I make at the market", "How much did I spend at Save Mart?",
+            "How much did I spend at Balance Yoga?", "When do I get back to Target", "What did I buy and make?",
+        ] {
+            XCTAssertFalse(G.asksAboutOtherMoney(question, grounded: [], isBudget: false), question)
+        }
+        XCTAssertFalse(G.asksAboutOtherMoney("Will I save anything this month?", grounded: [], isBudget: true))
+        XCTAssertTrue(G.asksAboutOtherMoney("Will I save anything this month?", grounded: [], isBudget: false))
+        XCTAssertFalse(G.asksAboutOtherMoney("How much did I spend at Save Mart?", grounded: ["Save Mart"], isBudget: false))
+        XCTAssertEqual(refine(RawQuery(intent: .total), "How much did I earn this month?").intent, .unsupported)
+        XCTAssertEqual(refine(RawQuery(intent: .budget), "What's my balance?").intent, .unsupported)
+    }
+
+    func test_aBudgetHasNoHistory() {
+        for question in ["When did I last go over budget?", "How often have I gone over budget?", "How many times have I gone over budget?", "What was the last time I went over budget?"] {
+            XCTAssertTrue(G.asksForBudgetHistory(question), question)
+            XCTAssertEqual(refine(RawQuery(intent: .budget), question).refusal, .budgetScope, question)
+        }
+        for question in ["When did I go over budget this month?", "Will my budget last the month?", "How's my budget looking?"] {
+            XCTAssertFalse(G.asksForBudgetHistory(question), question)
+        }
+    }
+
     func test_actionRequestsAreUnsupported() {
         for question in ["Send twenty dollars to Alex", "Transfer fifty dollars to savings", "Set a reminder to pay rent",
                          "please send money to Sam", "Hey, can you venmo Kim", "Could you move $20 to savings", "Pay Alex 20 dollars",

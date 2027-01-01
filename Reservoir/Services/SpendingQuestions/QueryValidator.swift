@@ -141,6 +141,15 @@ enum QueryValidator {
         var accountFound = accountText.flatMap(matchAccounts)
         var movedOut: Set<QueryRejection.NameKind> = []
 
+        // A word that is a category's own name, found only loosely as a merchant ("food" inside "Whole Foods"),
+        // is the category.
+        if let text = merchantText, categoryText == nil, let merchant = merchantFound, merchant.kind != .exact,
+           let category = matchCategories(text, in: categories), category.kind < merchant.kind {
+            categoryFound = category
+            merchantFound = nil
+            merchantFoundFor = nil
+            movedOut.insert(.merchant)
+        }
         if let text = merchantText, merchantFound == nil {
             if categoryText == nil, let found = matchCategories(text, in: categories) {
                 categoryFound = found
@@ -199,9 +208,12 @@ enum QueryValidator {
         return .nameBroadened(asked: asked, used: AnswerTemplates.namedList(used))
     }
 
-    /// The other names the question states ("Whole Foods" in "groceries at Whole Foods"): each is looked up as a
-    /// merchant, then a category, then an account, and added to the filters. Two of one kind are a union, except
-    /// in a comparison, where summing them would answer a different question. One that matches nothing is refused by name.
+    /// The other names the question states ("Whole Foods" in "groceries at Whole Foods", "Uber" in "Starbucks
+    /// and Uber"): each is looked up and added to the filters. A name with a preposition of its own is tried as a
+    /// merchant, then a category, then an account, and narrows. A joined name is tried first as the kind the names it
+    /// joins already are, and adds to them; if it turns out another kind the two filters would overlap instead of
+    /// adding up, which answers a different question, so that is not yet supported (and so are two names of one kind
+    /// in a comparison). One that matches nothing is refused by name, as an account after "with my" or "on my".
     private static func resolveOtherNames(
         _ raw: RawQuery, dataset: SpendingDataset, into filters: inout ResolvedFilters, clamps: inout [Clamp]
     ) -> QueryRejection? {
@@ -210,34 +222,49 @@ enum QueryValidator {
         let categories = categoryCandidates(dataset)
         let known = dataset.knownAccounts
         let accounts = accountCandidates(known)
-        var used = Set<QueryRejection.NameKind>()
-        if !filters.merchants.isEmpty { used.insert(.merchant) }
-        if !filters.categories.isEmpty { used.insert(.category) }
-        if !filters.accountIDs.isEmpty { used.insert(.account) }
-        for name in raw.otherNames.compactMap(nonEmpty) {
-            let kind: QueryRejection.NameKind
-            if let found = NameMatcher.match(name, in: merchants) {
-                kind = .merchant
-                for match in found.matches where !filters.merchants.contains(match.name) { filters.merchants.append(match.name) }
-                filters.merchantMatch = max(filters.merchantMatch ?? found.kind, found.kind)
-                if let note = broadening(of: name, by: found) { clamps.append(note) }
-            } else if let found = matchCategories(name, in: categories) {
-                kind = .category
-                for match in found.matches where !filters.categories.contains(match.value) { filters.categories.append(match.value) }
-                filters.categoryMatch = max(filters.categoryMatch ?? found.kind, found.kind)
-            } else if let found = matchAccounts(name, in: accounts) {
-                kind = .account
-                for match in found.matches where !filters.accountIDs.contains(match.value) { filters.accountIDs.append(match.value) }
-                let matched = filters.accountIDs.compactMap { id in known.first { $0.id == id } }
-                filters.accountNames = matched.map(accountLabel)
-                let banks = Set(matched.map { $0.institutionName ?? "" })
-                filters.accountInstitution = matched.count > 1 && banks.count == 1 && banks.first?.isEmpty == false ? banks.first : nil
-                filters.accountMatch = max(filters.accountMatch ?? found.kind, found.kind)
-            } else {
-                return .nameNotFound(.merchant, text: name)
+        var used: [QueryRejection.NameKind] = []
+        if !filters.merchants.isEmpty { used.append(.merchant) }
+        if !filters.categories.isEmpty { used.append(.category) }
+        if !filters.accountIDs.isEmpty { used.append(.account) }
+
+        func addMerchants(_ found: NameMatcher.Matches<String>, asked name: String) {
+            for match in found.matches where !filters.merchants.contains(match.name) { filters.merchants.append(match.name) }
+            filters.merchantMatch = max(filters.merchantMatch ?? found.kind, found.kind)
+            if let note = broadening(of: name, by: found) { clamps.append(note) }
+        }
+        func addCategories(_ found: NameMatcher.Matches<ResolvedFilters.CategoryMatch>) {
+            for match in found.matches where !filters.categories.contains(match.value) { filters.categories.append(match.value) }
+            filters.categoryMatch = max(filters.categoryMatch ?? found.kind, found.kind)
+        }
+        func addAccounts(_ found: NameMatcher.Matches<String>) {
+            for match in found.matches where !filters.accountIDs.contains(match.value) { filters.accountIDs.append(match.value) }
+            let matched = filters.accountIDs.compactMap { id in known.first { $0.id == id } }
+            filters.accountNames = matched.map(accountLabel)
+            let banks = Set(matched.map { $0.institutionName ?? "" })
+            filters.accountInstitution = matched.count > 1 && banks.count == 1 && banks.first?.isEmpty == false ? banks.first : nil
+            filters.accountMatch = max(filters.accountMatch ?? found.kind, found.kind)
+        }
+
+        for other in raw.otherNames {
+            guard let name = nonEmpty(other.text) else { continue }
+            let joinedKinds = used
+            var order: [QueryRejection.NameKind] = [.merchant, .category, .account]
+            if other.isJoined { order = joinedKinds + order.filter { !joinedKinds.contains($0) } }
+            var kind: QueryRejection.NameKind?
+            for candidate in order where kind == nil {
+                switch candidate {
+                case .merchant:
+                    if let found = NameMatcher.match(name, in: merchants) { addMerchants(found, asked: name); kind = .merchant }
+                case .category:
+                    if let found = matchCategories(name, in: categories) { addCategories(found); kind = .category }
+                case .account:
+                    if let found = matchAccounts(name, in: accounts) { addAccounts(found); kind = .account }
+                }
             }
-            if raw.intent == .compare, used.contains(kind) { return .notYetSupported }
-            used.insert(kind)
+            guard let kind else { return .nameNotFound(other.afterMy ? .account : .merchant, text: name) }
+            if other.isJoined, !joinedKinds.isEmpty, !joinedKinds.contains(kind) { return .notYetSupported }
+            if raw.intent == .compare, joinedKinds.contains(kind) { return .notYetSupported }
+            if !used.contains(kind) { used.append(kind) }
         }
         return nil
     }

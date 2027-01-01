@@ -21,6 +21,22 @@ enum QuestionPeriod {
         Reader(question: question, intent: intent, now: now, calendar: calendar).read()
     }
 
+    /// The one relative period the words state ("last month", "yesterday"), for a form that left the period out; nil
+    /// when they state none, or more than one.
+    static func statedRelativePeriod(_ question: String, now: Date, calendar: Calendar) -> RawQuery.Period? {
+        let found = Reader(question: question, intent: .total, now: now, calendar: calendar).relativePeriods()
+        guard found.count == 1 else { return nil }
+        switch found[0] {
+        case "today": return RawQuery.Period(.today)
+        case "yesterday": return RawQuery.Period(.yesterday)
+        case "this week": return RawQuery.Period(.thisWeek)
+        case "last week": return RawQuery.Period(.lastWeek)
+        case "this month": return RawQuery.Period(.thisMonth)
+        case "last month": return RawQuery.Period(.monthsAgo, monthsAgo: 1)
+        default: return nil
+        }
+    }
+
     /// Whether a budget question names any time but today or this month: another month, a year, a
     /// week, "last", "since", a date. The only budget is this month's overall one.
     static func namesOtherThanThisMonth(_ question: String, now: Date, calendar: Calendar) -> Bool {
@@ -167,9 +183,35 @@ enum QuestionPeriod {
             case .period(let period): return .period(period, compare: nil)
             case .leaveToModel, .absent: break
             }
+            if let before = beforeLast() { return before }
             if let week = weekOf() { return .period(week, compare: nil) }
             if let pair = yearOverYear() { return .period(pair.0, compare: pair.1) }
-            return readMentions()
+            let mentioned = readMentions()
+            if case .none = mentioned, let allTime = allTime() { return allTime }
+            return mentioned
+        }
+
+        /// "The month before last" is two months ago; "the week before last" and "the year before last" cannot be read.
+        private func beforeLast() -> Reading? {
+            for index in t.indices where ["week", "month", "year"].contains(t[index]) && word(index + 1) == "before" && word(index + 2) == "last" {
+                guard t[index] == "month" else { return .refusal(.unsupportedPeriod) }
+                let twoAgo = RawQuery.Period(.monthsAgo, monthsAgo: 2)
+                guard intent == .compare else { return .period(twoAgo, compare: nil) }
+                // "More last month than the month before last": last month against two months ago.
+                let hasLastMonth = t.indices.contains { word($0) == "last" && word($0 + 1) == "month" && $0 != index + 2 }
+                return hasLastMonth ? .period(RawQuery.Period(.monthsAgo, monthsAgo: 1), compare: twoAgo) : .refusal(.unsupportedPeriod)
+            }
+            return nil
+        }
+
+        /// "Ever", "of all time", "in my whole history" with no other period stated: as far back as Reservoir looks, the
+        /// 24 months, so the answer says since when. A last purchase looks as far back as it must.
+        private func allTime() -> Reading? {
+            guard [.total, .breakdown, .transactions].contains(intent) else { return nil }
+            let allTime = t.contains("ever")
+                || zip(t, t.dropFirst()).contains { ($0 == "all" && $1 == "time") || (["whole", "entire"].contains($0) && $1 == "history") }
+            guard allTime, !QuestionGrounding.namesPeriod(question) else { return nil }
+            return .period(RawQuery.Period(.lastNMonths, nMonths: PeriodResolver.windowMonths), compare: nil)
         }
 
         private func futureRefusal() -> QueryRejection? {
@@ -273,7 +315,7 @@ enum QuestionPeriod {
         }
 
         /// "Last month and this month", "today and yesterday": more than one relative period at once.
-        private func relativePeriods() -> [String] {
+        func relativePeriods() -> [String] {
             var found: [String] = []
             for index in t.indices {
                 var name: String?

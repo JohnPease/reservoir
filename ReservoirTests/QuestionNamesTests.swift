@@ -191,10 +191,10 @@ extension QuestionNamesTests {
         XCTAssertEqual(both.otherNames, ["Whole Foods"])
         let two = filled(RawQuery(intent: .total, merchantText: "Starbucks"), "How much at Starbucks and Uber?")
         XCTAssertEqual(two.merchantText, "Starbucks")
-        XCTAssertEqual(two.otherNames, ["Uber"])
+        XCTAssertEqual(two.otherNames, [RawQuery.OtherName("Uber", isJoined: true)])
         let empty = filled(RawQuery(intent: .total), "How much at Starbucks and Uber?")
         XCTAssertEqual(empty.merchantText, "Starbucks", "an empty form keeps the first name as before")
-        XCTAssertEqual(empty.otherNames, ["Uber"])
+        XCTAssertEqual(empty.otherNames, [RawQuery.OtherName("Uber", isJoined: true)])
         let covered = filled(RawQuery(intent: .total, merchantText: "Starbucks and Uber"), "How much at Starbucks and Uber?")
         XCTAssertEqual(covered.otherNames, [], "the form's one text covers both")
         let account = filled(RawQuery(intent: .total, merchantText: "Starbucks", accountText: "Chase"), "How much at Starbucks with my Chase card?")
@@ -213,5 +213,56 @@ extension QuestionNamesTests {
         let tokens = QuestionTokens.split("at Starbucks, Uber and 1,500 dollars")
         XCTAssertEqual(tokens.map(\.afterComma), [false, false, true, false, false, false])
         XCTAssertEqual(tokens[4].text, "1,500")
+    }
+}
+
+// MARK: - Round three: names joined to a name the form holds
+
+extension QuestionNamesTests {
+    private func names(_ form: RawQuery, _ question: String) -> [RawQuery.OtherName] {
+        var raw = form
+        QuestionNames.fillSlot(of: &raw, question: question)
+        return raw.otherNames
+    }
+
+    func test_aNameJoinedWithNoPreposition() {
+        let uber = [RawQuery.OtherName("Uber", isJoined: true)]
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much Starbucks and Uber did I buy this month?"), uber)
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much Uber and Starbucks did I buy this month?"), uber)
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much Starbucks or Uber did I buy this month?"), uber)
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much Starbucks & Uber did I buy?"), uber)
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "Starbucks versus Uber this month"), uber)
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much Starbucks, Uber and Shell?").map(\.text), ["Uber", "Shell"])
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Shell"), "How much Starbucks, Uber and Shell?").map(\.text).sorted(), ["Starbucks", "Uber"])
+        XCTAssertEqual(names(RawQuery(intent: .total, categoryText: "food"), "How much on food and rent last month?"), [RawQuery.OtherName("rent", isJoined: true)])
+        XCTAssertEqual(names(RawQuery(intent: .total, categoryText: "groceries"), "How much on groceries and at Uber?"), [RawQuery.OtherName("Uber", isJoined: true)])
+        XCTAssertEqual(names(RawQuery(intent: .total, categoryText: "groceries"), "How much on groceries and on gas?"), [RawQuery.OtherName("gas", isJoined: true)])
+    }
+
+    func test_aNameWithTheJoinerInItStaysOne() {
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Barnes and Noble"), "How much at Barnes and Noble?"), [])
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Barnes & Noble"), "How much at Barnes and Noble?"), [])
+        XCTAssertEqual(names(RawQuery(intent: .total, categoryText: "food and drink"), "How much on food and drink?"), [])
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Whole Foods"), "What did I buy at Whole Foods and when?"), [])
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Target"), "How much at Target and on Tuesday?"), [])
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Target"), "How much at Target, last month?"), [])
+    }
+
+    func test_aNameAfterMyIsMarked() {
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much at Starbucks with my Amex?"), [RawQuery.OtherName("Amex", afterMy: true)])
+        XCTAssertEqual(names(RawQuery(intent: .total), "How much at Starbucks on my Amex?").map(\.afterMy), [true])
+        XCTAssertEqual(names(RawQuery(intent: .total, merchantText: "Starbucks"), "How much at Starbucks with Amex?").map(\.afterMy), [false])
+        var alone = RawQuery(intent: .total)
+        QuestionNames.fillSlot(of: &alone, question: "How much with my Amex?")
+        XCTAssertNil(alone.merchantText, "a name after \"my\" is not taken for a merchant")
+        XCTAssertEqual(alone.otherNames, [RawQuery.OtherName("Amex", afterMy: true)])
+    }
+
+    func test_wordsInANameAreNotWords() {
+        let tokens = QuestionTokens.split("What did I earn at Save Mart?")
+        let inside = QuestionNames.nameWordIndices(in: tokens, grounded: [])
+        XCTAssertTrue(inside.contains(5) && inside.contains(6))
+        XCTAssertFalse(inside.contains(3))
+        XCTAssertTrue(QuestionNames.nameWordIndices(in: QuestionTokens.split("How much Save Mart did I spend"), grounded: ["Save Mart"]).contains(2))
     }
 }

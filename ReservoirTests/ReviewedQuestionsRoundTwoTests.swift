@@ -281,7 +281,7 @@ final class ReviewedQuestionsRoundTwoTests: XCTestCase {
         XCTAssertEqual(spoken(Spec(intent: "total", period: month, categoryText: "groceries"), "How much did I spend on groceries at Costco this month?"),
                        "I couldn't find a merchant called Costco in your spending.")
         for form in [Spec(intent: "total", period: month), Spec(intent: "total", period: month, merchantText: "Starbucks")] {
-            XCTAssertEqual(spoken(form, "How much did I spend at Starbucks with my Amex this month?"), "I couldn't find a merchant called Amex in your spending.")
+            XCTAssertEqual(spoken(form, "How much did I spend at Starbucks with my Amex this month?"), "I couldn't find an account called Amex.")
             XCTAssertEqual(spoken(form, "How much did I spend at Starbucks with my Chase this month?"), "You spent $40 in total at Starbucks on your Chase Freedom so far this month.")
         }
         for form in [Spec(intent: "total", period: month, merchantText: "Starbucks"), Spec(intent: "total", period: month), Spec(intent: "total", period: month, merchantText: "Starbucks and Uber")] {

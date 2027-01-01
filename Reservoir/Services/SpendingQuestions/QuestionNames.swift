@@ -62,30 +62,130 @@ enum QuestionNames {
 
     // MARK: - Slots
 
+    /// A name the question states, with where its words sit.
+    struct Stated: Equatable {
+        var text: String
+        var range: Range<Int>
+        /// Joined to another name ("Starbucks and Uber", "and at Uber").
+        var isJoined: Bool
+        /// After "with my" or "on my".
+        var afterMy: Bool
+    }
+
+    private static let joiners: Set<String> = ["and", "or", "&", "versus", "vs"]
+
     /// The names the question puts after at / from / on / for / with / to (and "my", "the" or "a"):
     /// the words up to the next ordinary word, number or amount. After a name, "and", "or" or a comma
     /// followed directly by another name starts another ("at Starbucks and Uber"). Empty when each of
     /// those is followed by something ordinary ("on Tuesday", "for last month", "to date").
     static func slots(in question: String) -> [String] {
-        let tokens = QuestionTokens.split(question)
-        var found: [String] = []
+        stated(in: QuestionTokens.split(question)).map(\.text)
+    }
+
+    private static func stated(in tokens: [QuestionToken]) -> [Stated] {
+        var found: [Stated] = []
         for (index, token) in tokens.enumerated() where slotPrepositions.contains(token.text) {
             var start = index + 1
             while tokens.indices.contains(start), slotDeterminers.contains(tokens[start].text) { start += 1 }
+            let afterMy = ["with", "on"].contains(token.text) && start > index + 1 && tokens[index + 1].text == "my"
+            // "and at Uber", "and on gas": a name with a preposition of its own, joined to the one before.
+            var joined = index >= 1 && ["and", "or"].contains(tokens[index - 1].text)
             var words = run(tokens, from: start)
             var cursor = start + words.count
             while !words.isEmpty {
-                found.append(words.map(\.original).joined(separator: " "))
+                found.append(Stated(
+                    text: words.map(\.original).joined(separator: " "), range: cursor - words.count..<cursor, isJoined: joined, afterMy: afterMy
+                ))
+                joined = true
                 var next = cursor
-                let joined = tokens.indices.contains(next) && ["and", "or"].contains(tokens[next].text)
-                if joined { next += 1 }
-                guard joined || (tokens.indices.contains(next) && tokens[next].afterComma) else { break }
+                let joiner = tokens.indices.contains(next) && ["and", "or", "versus", "vs"].contains(tokens[next].text)
+                if joiner { next += 1 }
+                guard joiner || (tokens.indices.contains(next) && tokens[next].afterComma) else { break }
                 while tokens.indices.contains(next), slotDeterminers.contains(tokens[next].text) { next += 1 }
                 words = run(tokens, from: next)
                 cursor = next + words.count
             }
         }
         return found
+    }
+
+    /// Where `name` sits in the question's words, as spoken or written: its words in a row, or the same
+    /// letters run together ("seven eleven" for "7-Eleven").
+    private static func locate(_ name: String, in tokens: [QuestionToken]) -> Range<Int>? {
+        let wanted = NameMatcher.normalized(name).split(separator: " ").map(String.init)
+        guard !wanted.isEmpty else { return nil }
+        for start in tokens.indices where start + wanted.count <= tokens.count {
+            if wanted.indices.allSatisfy({ wordsAgree(tokens[start + $0].text, wanted[$0]) }) {
+                return start..<start + wanted.count
+            }
+        }
+        let target = NameMatcher.respelled(name)
+        guard !target.isEmpty else { return nil }
+        for start in tokens.indices {
+            var joined = ""
+            for end in start..<tokens.count {
+                joined += NameMatcher.respelled(tokens[end].text)
+                if joined == target { return start..<end + 1 }
+                if joined.count >= target.count { break }
+            }
+        }
+        return nil
+    }
+
+    /// The names joined, without a preposition, to a name the form holds: a run of name words directly before
+    /// or after it, joined by and / or / & / versus / vs or a comma ("Starbucks and Uber", "Uber and Starbucks",
+    /// three in a row). The words of a grounded name itself ("Barnes and Noble") stay part of it.
+    private static func joinedToGrounded(_ grounded: [String], in tokens: [QuestionToken]) -> [Stated] {
+        var found: [Stated] = []
+        for name in grounded {
+            guard let range = locate(name, in: tokens) else { continue }
+            var cursor = range.upperBound
+            while true {
+                var next = cursor
+                let joiner = tokens.indices.contains(next) && joiners.contains(tokens[next].text)
+                if joiner { next += 1 }
+                guard joiner || (tokens.indices.contains(next) && tokens[next].afterComma) else { break }
+                while tokens.indices.contains(next), slotDeterminers.contains(tokens[next].text) || ["at", "on"].contains(tokens[next].text) { next += 1 }
+                let words = run(tokens, from: next)
+                guard !words.isEmpty else { break }
+                found.append(Stated(
+                    text: words.map(\.original).joined(separator: " "), range: next..<next + words.count, isJoined: true, afterMy: false
+                ))
+                cursor = next + words.count
+            }
+            // Before it: "Uber and Starbucks", "Uber, Starbucks", and further back the same way.
+            var lower = range.lowerBound
+            while true {
+                var end = lower - 1
+                let joinerBefore = tokens.indices.contains(end) && joiners.contains(tokens[end].text)
+                guard joinerBefore || (tokens.indices.contains(lower) && tokens[lower].afterComma) else { break }
+                if joinerBefore { end -= 1 }
+                var words: [QuestionToken] = []
+                var first = end + 1
+                var index = end
+                while tokens.indices.contains(index), !tokens[index].isNumber, !isOrdinary(tokens[index]), tokens[index].text != "&" {
+                    words.insert(tokens[index], at: 0)
+                    first = index
+                    if tokens[index].afterComma { break }
+                    index -= 1
+                }
+                guard !words.isEmpty else { break }
+                found.append(Stated(
+                    text: words.map(\.original).joined(separator: " "), range: first..<first + words.count, isJoined: true, afterMy: false
+                ))
+                lower = first
+            }
+        }
+        return found
+    }
+
+    /// The indices of the question's words that sit inside a name slot or a grounded name: "save" in "at Save Mart" is a
+    /// store, not a wish to save.
+    static func nameWordIndices(in tokens: [QuestionToken], grounded: [String]) -> Set<Int> {
+        var inside = Set<Int>()
+        for slot in stated(in: tokens) { inside.formUnion(slot.range) }
+        for name in grounded { if let range = locate(name, in: tokens) { inside.formUnion(range) } }
+        return inside
     }
 
     /// The first name slot, or nil.
@@ -155,25 +255,38 @@ enum QuestionNames {
     }
 
     /// Ties the names the question states to the form. A merchant that is only the start of a slot ("Uber"
-    /// in "at Uber Eats") becomes the whole slot. A slot no grounded name covers is a name the model left
-    /// out: with no name grounded the first becomes the merchant (the validator tries the other kinds, so
-    /// an unknown one is refused by name instead of answered as all spending), and every other goes in
-    /// `otherNames` for the validator to look up and add ("groceries at Whole Foods", "Starbucks and Uber").
+    /// in "at Uber Eats") becomes the whole slot. A name no grounded name covers is one the model left out:
+    /// with no name grounded the first becomes the merchant (the validator tries the other kinds, so an
+    /// unknown one is refused by name instead of answered as all spending), and every other goes in
+    /// `otherNames` for the validator to look up and add. Names are found after a preposition ("groceries at
+    /// Whole Foods", "Starbucks with my Chase") and by being joined to a name the form holds ("Starbucks and
+    /// Uber", "food and rent"), which is how a name is said with no preposition of its own.
     static func fillSlot(of raw: inout RawQuery, question: String) {
         guard slotIntents.contains(raw.intent) else { return }
-        let found = slots(in: question)
-        guard !found.isEmpty else { return }
+        let tokens = QuestionTokens.split(question)
+        var found = stated(in: tokens)
         if let merchant = raw.merchantText {
             let start = NameMatcher.normalized(merchant)
-            if let longer = found.first(where: { NameMatcher.normalized($0).hasPrefix(start + " ") }) { raw.merchantText = longer }
+            if let longer = found.first(where: { NameMatcher.normalized($0.text).hasPrefix(start + " ") }) { raw.merchantText = longer.text }
         }
-        let grounded = [raw.merchantText, raw.categoryText, raw.accountText].compactMap { $0 }
-        var unaccounted: [String] = []
-        for slot in found where !grounded.contains(where: { mentions(slot, $0) || mentions($0, slot) }) {
-            if !unaccounted.contains(where: { NameMatcher.normalized($0) == NameMatcher.normalized(slot) }) { unaccounted.append(slot) }
+        var grounded = [raw.merchantText, raw.categoryText, raw.accountText].compactMap { $0 }
+        found += joinedToGrounded(grounded, in: tokens)
+        found.sort { $0.range.lowerBound < $1.range.lowerBound }
+        var unaccounted: [Stated] = []
+        for name in found where !grounded.contains(where: { mentions(name.text, $0) || mentions($0, name.text) }) {
+            if !unaccounted.contains(where: { NameMatcher.normalized($0.text) == NameMatcher.normalized(name.text) }) { unaccounted.append(name) }
         }
-        if grounded.isEmpty, !unaccounted.isEmpty { raw.merchantText = unaccounted.removeFirst() }
-        raw.otherNames = unaccounted
+        if grounded.isEmpty, let first = unaccounted.first, !first.afterMy {
+            raw.merchantText = first.text
+            unaccounted.removeFirst()
+            grounded = [first.text]
+            // Joined to that first name: "Starbucks and Uber" with nothing grounded.
+            for joinedName in joinedToGrounded(grounded, in: tokens) where !unaccounted.contains(where: {
+                NameMatcher.normalized($0.text) == NameMatcher.normalized(joinedName.text)
+            }) { unaccounted.append(joinedName) }
+            unaccounted.sort { $0.range.lowerBound < $1.range.lowerBound }
+        }
+        raw.otherNames = unaccounted.map { RawQuery.OtherName($0.text, isJoined: $0.isJoined, afterMy: $0.afterMy) }
     }
 
     // MARK: - Is the name in the question?

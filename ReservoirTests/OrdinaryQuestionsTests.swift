@@ -83,4 +83,34 @@ final class OrdinaryQuestionsTests: XCTestCase {
             XCTAssertNil(QuestionGrounding.askedMeasure(question), question)
         }
     }
+
+    // MARK: Round three: questions that sit close to the new rules
+
+    private let closeToTheRules: [(String, RawQuery.Intent)] = [
+        ("How much did I spend on food and drink?", .total), ("What did I buy and when?", .transactions), ("How much did I spend at Barnes and Noble?", .total),
+        ("How many purchases did I make?", .total), ("What's my biggest purchase?", .transactions), ("Which category did I spend the most on?", .breakdown),
+        ("How much is left in my budget?", .budget), ("Will I save anything this month?", .budget), ("How do I get back on track?", .budget),
+        ("What did I spend at Save Mart?", .total), ("What did I spend at Balance Yoga?", .total), ("What's the most I ever spent in October?", .transactions),
+        ("Did I buy anything at Whole Foods or Target?", .total), ("Did I spend anything at Starbucks or Uber?", .total), ("How much can I spend today?", .budget),
+        ("Which stores did I visit the most?", .breakdown), ("How many times did I go to Target?", .total), ("Show my last purchase at Target", .lastPurchase),
+        ("How much have I spent in total?", .total), ("What's my total spending for the month?", .total), ("What are my biggest purchases?", .transactions),
+        ("What's the biggest purchase I made at Target?", .transactions), ("How much did I spend on groceries and gas?", .total),
+        ("How much did I spend whenever I ate out?", .total), ("How much was my second purchase at Target?", .total), ("What did I pay for Spotify?", .total),
+        ("How many trips did I make to Costco?", .total), ("What did I spend on my savings account fee?", .total), ("What's my spending on the gym rate?", .total),
+        ("How much did I spend at Target and Walmart this month?", .total), ("Which category has the most purchases?", .breakdown),
+        ("Am I on track this month?", .budget), ("How much budget do I have left?", .budget), ("Did I go over budget this month?", .budget),
+        ("What's my most expensive purchase at Target?", .transactions), ("How much did I spend overall?", .total), ("What did I buy at the store and when?", .transactions),
+    ]
+
+    func test_questionsCloseToTheNewRulesAreNotRefusedByAny() {
+        XCTAssertGreaterThanOrEqual(closeToTheRules.count, 25)
+        for (question, intent) in closeToTheRules {
+            let raw = QuestionGrounding.refine(
+                RawQuery(intent: intent), question: question, periodFromDate: false, now: Support.now, calendar: Support.utc
+            )
+            XCTAssertNil(raw.refusal, question)
+            XCTAssertEqual(raw.intent, intent, question)
+            XCTAssertNotEqual(raw.metric, .average, question)
+        }
+    }
 }

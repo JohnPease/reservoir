@@ -349,4 +349,44 @@ final class QuestionPeriodTests: XCTestCase {
             "Am I on track this week?", "How's my budget since October?",
         ] { XCTAssertTrue(other(question), question) }
     }
+
+    // MARK: Round three: the month before last, ever, a relative period the form left out
+
+    func test_theMonthBeforeLast() {
+        XCTAssertEqual(read("How much did I spend the month before last?"), .period(P(.monthsAgo, monthsAgo: 2), compare: nil))
+        XCTAssertEqual(refusal("How much did I spend the week before last?"), .unsupportedPeriod)
+        XCTAssertEqual(refusal("How much did I spend the year before last?"), .unsupportedPeriod)
+        guard case .period(let period, let compare) = read("Did I spend more last month than the month before last?", intent: .compare) else { return XCTFail() }
+        XCTAssertEqual(period, P(.monthsAgo, monthsAgo: 1))
+        XCTAssertEqual(compare, P(.monthsAgo, monthsAgo: 2))
+        XCTAssertEqual(refusal("How did the month before last compare?", intent: .compare), .unsupportedPeriod)
+        XCTAssertEqual(read("How much did I spend the month before?"), .none)
+    }
+
+    func test_everAndAllTime() {
+        let all = QuestionPeriod.Reading.period(P(.lastNMonths, nMonths: 24), compare: nil)
+        for question in ["How much have I spent ever?", "How much have I spent all time?", "How much have I spent of all time?", "What did I spend in my whole history?", "What's my biggest purchase ever?"] {
+            for intent in [RawQuery.Intent.total, .breakdown, .transactions] { XCTAssertEqual(read(question, intent: intent), all, "\(question) \(intent)") }
+        }
+        XCTAssertEqual(read("What's the most I ever spent in October?", intent: .transactions), .none, "a stated period stays")
+        XCTAssertEqual(read("Did I ever spend more than last month?"), .none)
+        for question in ["How much did I spend whatever the day?", "How much did I spend every day?", "How much at Forever 21?", "How much at Clever Co?"] {
+            XCTAssertEqual(read(question), .none, question)
+        }
+        XCTAssertEqual(read("When did I ever pay Netflix?", intent: .lastPurchase), .none, "a last purchase looks as far back as it must")
+        XCTAssertEqual(read("How much have I ever spent?", intent: .budget), .none)
+    }
+
+    func test_aFormThatLeftThePeriodOutStillHasTheOneTheQuestionStates() {
+        func stated(_ question: String) -> P? { QuestionPeriod.statedRelativePeriod(question, now: now, calendar: Support.utc) }
+        XCTAssertEqual(stated("What did I spend last month?"), P(.monthsAgo, monthsAgo: 1))
+        XCTAssertEqual(stated("What did I spend this month?"), P(.thisMonth))
+        XCTAssertEqual(stated("What did I spend yesterday?"), P(.yesterday))
+        XCTAssertEqual(stated("What did I spend today?"), P(.today))
+        XCTAssertEqual(stated("What did I spend this week?"), P(.thisWeek))
+        XCTAssertEqual(stated("What did I spend last week?"), P(.lastWeek))
+        XCTAssertNil(stated("What did I spend?"))
+        XCTAssertNil(stated("What did I spend last month and this month?"), "two say nothing")
+        XCTAssertNil(stated("What did I spend last year?"))
+    }
 }

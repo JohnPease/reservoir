@@ -117,7 +117,7 @@ extension QuestionGrounding {
     private static let chargeWords: Set<String> = [
         "charge", "charges", "purchase", "purchases", "transaction", "transactions", "payment", "payments",
     ]
-    private static let averageWords: Set<String> = ["average", "avg", "averages", "typical"]
+    private static let averageWords: Set<String> = ["average", "avg", "averages", "typical", "usually", "normally", "typically", "generally"]
 
     static let numberWords: [String: Int] = [
         "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
@@ -212,6 +212,70 @@ extension QuestionGrounding {
         return ["over", "above", "under", "below", "more", "less", "between", "at", "up"].contains(tokens[spend + 1])
     }
 
+    private static let percentWords: Set<String> = ["percent", "percentage", "proportion"]
+    private static let percentPhrases = ["share of", "fraction of", "proportion of"]
+
+    /// "What percent of my spending is rent?": a share, which the app does not work out.
+    static func asksForAShare(_ question: String, grounded: [String]) -> Bool {
+        let tokens = QuestionTokens.split(question)
+        let inside = QuestionNames.nameWordIndices(in: tokens, grounded: grounded)
+        if tokens.indices.contains(where: { !inside.contains($0) && (percentWords.contains(tokens[$0].text) || tokens[$0].beforePercent) }) { return true }
+        return hasPhrase(question, percentPhrases)
+    }
+
+    private static let moneyWords: Set<String> = [
+        "earn", "earned", "earns", "earning", "earnings", "income", "balance", "owe", "owed", "owes", "refund", "refunds", "refunded",
+    ]
+    private static let savingWords: Set<String> = ["save", "saved", "saving"]
+    private static let madeSomethingWords: Set<String> = [
+        "purchase", "purchases", "transaction", "transactions", "charge", "charges", "payment", "payments", "thing", "things",
+        "item", "items", "buy", "buys", "trip", "trips", "order", "orders", "visit", "visits",
+    ]
+
+    /// "How much did I earn", "my income", "what do I owe", "how much did I save", "my net worth": money the app does
+    /// not hold. A budget question may ask whether you will save. A word inside a name ("at Save Mart") is a store.
+    static func asksAboutOtherMoney(_ question: String, grounded: [String], isBudget: Bool) -> Bool {
+        let tokens = QuestionTokens.split(question)
+        let inside = QuestionNames.nameWordIndices(in: tokens, grounded: grounded)
+        let words = tokens.map(\.text)
+        let hasPurchaseWord = words.contains(where: madeSomethingWords.contains) || hasPhrase(question, ["how many"])
+        for index in words.indices where !inside.contains(index) {
+            let word = words[index]
+            if moneyWords.contains(word) { return true }
+            if !isBudget, savingWords.contains(word) { return true }
+            if word == "net", words.indices.contains(index + 1), words[index + 1] == "worth" { return true }
+            // "How much did I get back", not "how do I get back on track".
+            if ["get", "got", "gets"].contains(word), words.indices.contains(index + 1), words[index + 1] == "back",
+               !words.indices.contains(index + 2) || !["on", "to", "into", "in", "at", "from", "home"].contains(words[index + 2]) { return true }
+            if word == "make", !hasPurchaseWord, index >= 1, words[index - 1] == "i" || (index >= 2 && words[index - 2] == "i") { return true }
+        }
+        return false
+    }
+
+    /// "What are my cheapest purchases?": the smallest ones, which the app does not list (it would say the biggest).
+    static func asksForTheSmallestPurchases(_ question: String, intent: RawQuery.Intent) -> Bool {
+        let ranking = question.replacingOccurrences(of: "at least", with: "", options: .caseInsensitive)
+        guard hasWord(ranking, smallestWords) else { return false }
+        return intent == .transactions || hasWord(question, thingWords)
+    }
+
+    private static let nthWords: Set<String> = ["second", "third", "fourth", "fifth", "2nd", "3rd", "4th", "5th"]
+
+    /// "What's my second biggest purchase?": not the biggest.
+    static func asksForTheNthBiggest(_ question: String) -> Bool {
+        let tokens = words(question)
+        for index in tokens.indices where nthWords.contains(tokens[index]) && tokens.indices.contains(index + 1) {
+            if ["biggest", "largest", "highest", "priciest"].contains(tokens[index + 1]) { return true }
+            if tokens[index + 1] == "most", tokens.indices.contains(index + 2), tokens[index + 2] == "expensive" { return true }
+        }
+        return false
+    }
+
+    /// "When did I last go over budget?", "how often have I gone over budget?": the budget has no history.
+    static func asksForBudgetHistory(_ question: String) -> Bool {
+        hasPhrase(question, ["when did i last", "last time", "how often", "how many times"])
+    }
+
     /// "How much do I spend per day / a week / each month": a rate, which is an average.
     static func asksForARate(_ question: String) -> Bool {
         let tokens = words(question)
@@ -242,7 +306,20 @@ extension QuestionGrounding {
             raw.refusal = .exclusion
             return raw
         }
+        let groundedNames = [raw.merchantText, raw.categoryText, raw.accountText].compactMap { $0 }
+        if asksAboutOtherMoney(question, grounded: groundedNames, isBudget: raw.intent == .budget) {
+            raw.intent = .unsupported
+            return raw
+        }
+        if asksForAShare(question, grounded: groundedNames) {
+            raw.refusal = .notYetSupported
+            return raw
+        }
         if raw.intent == .budget { return refineBudget(raw, question: question, now: now, calendar: calendar) }
+        if asksForTheSmallestPurchases(question, intent: raw.intent) || asksForTheNthBiggest(question) {
+            raw.refusal = .notYetSupported
+            return raw
+        }
 
         var periodIsFixed = periodFromDate
         switch QuestionPeriod.read(question, intent: raw.intent, now: now, calendar: calendar) {
@@ -266,6 +343,11 @@ extension QuestionGrounding {
             raw.comparePeriod = nil
             raw.groupBy = []
             periodIsFixed = true
+        }
+        // A form that left the period out still says "last month" or "yesterday" in the question.
+        if raw.period == nil, !periodIsFixed, raw.intent != .compare,
+           let stated = QuestionPeriod.statedRelativePeriod(question, now: now, calendar: calendar) {
+            raw.period = stated
         }
         let names = [raw.merchantText, raw.categoryText, raw.accountText].compactMap { $0 }
         let modelHadAnAmount = raw.approximateAmount != nil || raw.minAmount != nil || raw.maxAmount != nil
@@ -387,11 +469,16 @@ extension QuestionGrounding {
             raw.period = nil
         }
         QuestionNames.fillSlot(of: &raw, question: question)
-        // Two stores or categories to compare cannot be summed into one answer.
-        if !raw.otherNames.isEmpty, raw.intent != .compare, hasWord(question, ["versus", "vs", "against", "than", "compared"]) {
-            raw.refusal = .notYetSupported
-        }
+        // Two stores or categories set against each other cannot be summed into one answer, whatever the form said.
+        if !raw.otherNames.isEmpty, namesAreSetAgainstEachOther(question, intent: raw.intent) { raw.refusal = .notYetSupported }
         return raw
+    }
+
+    /// "Starbucks versus Uber", "more at Starbucks or Uber", "more at Starbucks than at Uber": a comparison of names.
+    private static func namesAreSetAgainstEachOther(_ question: String, intent: RawQuery.Intent) -> Bool {
+        if hasWord(question, ["versus", "vs"]) { return true }
+        if hasWord(question, ["or"]), hasWord(question, ["more", "most", "less", "least"]) { return true }
+        return intent != .compare && hasWord(question, ["against", "than", "compared"])
     }
 
     /// A budget question: only this month's overall budget exists, so any other time or a named
@@ -400,7 +487,7 @@ extension QuestionGrounding {
         var raw = input
         raw.period = nil
         raw.comparePeriod = nil
-        if QuestionPeriod.namesOtherThanThisMonth(question, now: now, calendar: calendar) {
+        if QuestionPeriod.namesOtherThanThisMonth(question, now: now, calendar: calendar) || asksForBudgetHistory(question) {
             raw.refusal = .budgetScope
         } else if raw.merchantText == nil, raw.categoryText == nil, raw.accountText == nil {
             raw.merchantText = QuestionNames.budgetSubject(in: question)

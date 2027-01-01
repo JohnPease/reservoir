@@ -62,6 +62,25 @@ struct RawQuery: Equatable, Sendable {
         }
     }
 
+    /// A name the question states that the form does not hold.
+    struct OtherName: Equatable, Sendable, ExpressibleByStringLiteral {
+        var text: String
+        /// Joined to another name by and / or / & / versus / a comma ("Starbucks and Uber"), or by "and at": the
+        /// filters add up and must be of one kind. One with a preposition of its own ("groceries at Whole Foods")
+        /// narrows instead.
+        var isJoined: Bool
+        /// It follows "with my" or "on my": when nothing matches it, it is an account that was not found.
+        var afterMy: Bool
+
+        init(_ text: String, isJoined: Bool = false, afterMy: Bool = false) {
+            self.text = text
+            self.isJoined = isJoined
+            self.afterMy = afterMy
+        }
+
+        init(stringLiteral value: String) { self.init(value) }
+    }
+
     enum Dimension: String, CaseIterable, Sendable {
         case category, detailedCategory, merchant, account, fixedVariable
         case day, weekday, dayOfMonth, weekOfMonth, monthHalf, month
@@ -97,9 +116,9 @@ struct RawQuery: Equatable, Sendable {
     /// read, a budget for last month, an amount it cannot place). Set by grounding; the validator
     /// rejects with it before anything else.
     var refusal: QueryRejection?
-    /// Names the question states beyond the one the form holds ("at Starbucks and Uber", "groceries at
+    /// Names the question states beyond the ones the form holds ("at Starbucks and Uber", "groceries at
     /// Whole Foods"), in order. The validator looks each up and adds it to the filters; never logged as text.
-    var otherNames: [String]
+    var otherNames: [OtherName]
 
     init(
         intent: Intent,
@@ -119,7 +138,7 @@ struct RawQuery: Equatable, Sendable {
         limit: Int? = nil,
         sort: Sort? = nil,
         refusal: QueryRejection? = nil,
-        otherNames: [String] = []
+        otherNames: [OtherName] = []
     ) {
         self.intent = intent
         self.metric = metric

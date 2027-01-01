@@ -626,3 +626,60 @@ final class QueryValidatorTests: XCTestCase {
         XCTAssertTrue(compare.isSameDaysSlice)
     }
 }
+
+// MARK: - Round three: joined names and the kind a loosely matched word is
+
+extension QueryValidatorTests {
+    func test_aJoinedNameIsTriedAsTheKindOfTheNamesItJoins() throws {
+        let data = Support.dataset(Support.sampleRows)
+        // "Rent" is a category and also the start of the merchant "Rent Co": joined to a category it is the category.
+        let sum = try request(RawQuery(intent: .total, categoryText: "groceries", otherNames: [RawQuery.OtherName("Rent", isJoined: true)]), in: data).filters
+        XCTAssertEqual(Set(sum.categories.map(\.name)), ["Groceries", "Rent"])
+        XCTAssertTrue(sum.merchants.isEmpty)
+        // With a preposition of its own the usual order holds: merchant first.
+        let narrowed = try request(RawQuery(intent: .total, categoryText: "groceries", otherNames: [RawQuery.OtherName("Rent")]), in: data).filters
+        XCTAssertEqual(narrowed.merchants, ["Rent Co"])
+    }
+
+    func test_aJoinedNameOfAnotherKindIsNotYetSupported() {
+        let data = Support.dataset(Support.sampleRows)
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, categoryText: "groceries", otherNames: [RawQuery.OtherName("Netflix", isJoined: true)]), in: data),
+            .rejected(.notYetSupported)
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: [RawQuery.OtherName("groceries", isJoined: true)]), in: data),
+            .rejected(.notYetSupported)
+        )
+        guard case .valid = validate(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: [RawQuery.OtherName("Netflix", isJoined: true)]), in: data) else {
+            return XCTFail("two merchants add up")
+        }
+    }
+
+    func test_aNameAfterMyThatMatchesNothingIsAnAccountNotFound() {
+        let data = Support.dataset(Support.sampleRows)
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: [RawQuery.OtherName("Discover", afterMy: true)]), in: data),
+            .rejected(.nameNotFound(.account, text: "Discover"))
+        )
+        XCTAssertEqual(
+            validate(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: [RawQuery.OtherName("Discover")]), in: data),
+            .rejected(.nameNotFound(.merchant, text: "Discover"))
+        )
+        let found = try? request(RawQuery(intent: .total, merchantText: "Starbucks", otherNames: [RawQuery.OtherName("Chase", afterMy: true)]), in: data)
+        XCTAssertEqual(found?.filters.accountIDs, ["acct1"])
+    }
+
+    func test_aWordThatIsACategorysOwnNameIsNotAMerchantItIsFoundInside() throws {
+        let data = Support.dataset(Support.sampleRows + [Support.row(12, 4, 5, "Rent Bros")])
+        // "Rent" is exactly a category and only the start of "Rent Co": the category.
+        let rent = try request(RawQuery(intent: .total, merchantText: "rent"), in: data).filters
+        XCTAssertEqual(rent.categories.map(\.name), ["Rent"])
+        XCTAssertTrue(rent.merchants.isEmpty)
+        // A merchant found exactly stays a merchant even when a category is also called that.
+        let exact = try request(RawQuery(intent: .total, merchantText: "Rent Co"), in: data).filters
+        XCTAssertEqual(exact.merchants, ["Rent Co"])
+        XCTAssertEqual(try request(RawQuery(intent: .total, merchantText: "food"), in: data).filters.categories.map(\.name), ["Food and drink"])
+        XCTAssertEqual(try request(RawQuery(intent: .total, merchantText: "whole"), in: data).filters.merchants, ["Whole Foods"])
+    }
+}
