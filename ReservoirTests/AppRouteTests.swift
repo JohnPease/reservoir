@@ -85,6 +85,64 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(parse("reservoir://charges?month=2026-12&detailed=X"), .charges(month: december, scope: .category(primary: nil, detailed: "X")))
     }
 
+    // MARK: - A range of months (reservoir-yfd)
+
+    private let august = AppRoute.MonthKey(year: 2026, month: 8)
+
+    func test_aRangeIsWrittenAsFromAndOnlyWhenThereIsOne() {
+        XCTAssertEqual(
+            AppRoute.charges(month: december, from: august, scope: .all).url.absoluteString,
+            "reservoir://charges?month=2026-12&from=2026-08"
+        )
+        XCTAssertEqual(
+            AppRoute.charges(month: december, from: august, scope: .merchant("Amazon")).url.absoluteString,
+            "reservoir://charges?month=2026-12&from=2026-08&merchant=Amazon"
+        )
+        XCTAssertFalse(AppRoute.charges(month: december, from: nil, scope: .all).url.absoluteString.contains("from"))
+        XCTAssertEqual(AppRoute.charges(month: december, scope: .all), .charges(month: december, from: nil, scope: .all))
+    }
+
+    func test_aRangeRoundTripsWithEveryScope() {
+        let yearEnd = AppRoute.MonthKey(year: 2025, month: 12)
+        for route in [
+            AppRoute.charges(month: december, from: august, scope: .all),
+            .charges(month: december, from: august, scope: .merchant("Ben & Jerry's")),
+            .charges(month: december, from: yearEnd, scope: .category(primary: "FOOD_AND_DRINK", detailed: nil)),
+            .charges(month: december, from: august, scope: .category(primary: nil, detailed: "FOOD_AND_DRINK_COFFEE")),
+            .charges(month: december, from: august, scope: .category(primary: nil, detailed: nil)),
+            .charges(month: .init(year: 2026, month: 2), from: yearEnd, scope: .all),
+        ] {
+            roundTrip(route)
+        }
+    }
+
+    func test_aFromThatIsMalformedAfterTheMonthOrTooOldMakesTheLinkNil() {
+        XCTAssertNotNil(parse("reservoir://charges?month=2026-12&from=2026-08"))
+        for text in [
+            "reservoir://charges?month=2026-12&from=", "reservoir://charges?month=2026-12&from=oops",
+            "reservoir://charges?month=2026-12&from=2026-8", "reservoir://charges?month=2026-12&from=2026-13",
+            "reservoir://charges?month=2026-12&from=2026-08-01", "reservoir://charges?month=2026-12&from=26-08",
+            "reservoir://charges?month=2026-12&from=2026-08&from=2026-07",
+            "reservoir://charges?month=2026-11&from=2026-12", "reservoir://charges?month=2026-11&from=2027-01",
+            "reservoir://charges?month=2026-12&from=2016-11", "reservoir://charges?month=2026-12&from=1900-01",
+        ] {
+            XCTAssertNil(parse(text), text)
+        }
+        XCTAssertNotNil(parse("reservoir://charges?month=2026-12&from=2016-12"), "ten years back is the limit")
+    }
+
+    func test_aFromEqualToTheMonthIsTheSingleMonth() {
+        XCTAssertEqual(parse("reservoir://charges?month=2026-12&from=2026-12"), .charges(month: december, scope: .all))
+        XCTAssertEqual(
+            parse("reservoir://charges?month=2026-12&from=2026-12&merchant=A"), .charges(month: december, from: nil, scope: .merchant("A"))
+        )
+    }
+
+    func test_linksWithoutAFromAreUnchanged() {
+        XCTAssertEqual(parse("reservoir://charges?month=2026-12&merchant=A"), .charges(month: december, from: nil, scope: .merchant("A")))
+        XCTAssertEqual(parse("reservoir://charges?month=2026-12"), .charges(month: december, scope: .all))
+    }
+
     func test_overlongTextIsRejected() {
         let ok = String(repeating: "a", count: AppRoute.maximumTextLength)
         let long = String(repeating: "a", count: AppRoute.maximumTextLength + 1)

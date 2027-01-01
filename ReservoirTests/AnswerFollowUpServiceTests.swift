@@ -87,11 +87,11 @@ final class AllChargesAgreeWithTotalTests: XCTestCase {
 
     @discardableResult
     private func insert(
-        _ amount: Decimal, _ month: Int, _ day: Int, merchant: String, category: String? = "FOOD_AND_DRINK",
+        _ amount: Decimal, _ month: Int, _ day: Int, year: Int = 2026, merchant: String, category: String? = "FOOD_AND_DRINK",
         detailed: String? = nil, method: EntryMethod = .imported, pending: Bool = false
     ) -> SpendTransaction {
         let transaction = SpendTransaction(
-            amount: amount, date: Support.date(2026, month, day), merchantName: merchant, type: .variable, entryMethod: method,
+            amount: amount, date: Support.date(year, month, day), merchantName: merchant, type: .variable, entryMethod: method,
             plaidItemID: nil, plaidAccountID: nil
         )
         transaction.category = category
@@ -156,5 +156,90 @@ final class AllChargesAgreeWithTotalTests: XCTestCase {
             all, category: nil, detailed: .some("FOOD_AND_DRINK_COFFEE"), allCategories: true, in: interval(11)
         )
         XCTAssertEqual(Set(coffee.map(\.amount)), [10, 20])
+    }
+
+    // MARK: What the route lists covers what the answer counted (reservoir-yfd)
+
+    /// The charges a route's screen lists: its range of months, narrowed to its scope, as the screen does.
+    private func charges(of route: AppRoute, in all: [SpendTransaction]) throws -> [SpendTransaction] {
+        guard case .charges(let month, let from, let scope) = route else { throw UnexpectedShape("not a charges route: \(route)") }
+        let interval = TransactionsScreenCalculator.interval(
+            from: from.flatMap { $0.start(calendar: Support.utc) }, through: try XCTUnwrap(month.start(calendar: Support.utc)), calendar: Support.utc
+        )
+        return TransactionsScreenCalculator.charges(all, scope: scope, in: interval)
+    }
+
+    private func dataset(now: Date) throws -> SpendingDataset {
+        let suite = "RouteCoversAnswer.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        return try XCTUnwrap(SpendingDataset.build(
+            from: context, accounts: LinkedAccountStore(defaults: defaults), items: LinkedItemStore(defaults: defaults),
+            lastSync: FixedLastSync(), isAccountBackfillComplete: true, now: now, calendar: Support.utc
+        ))
+    }
+
+    private func rowKeys(_ rows: [SpendingDataset.Row]) -> [String] { rows.map { "\($0.date.timeIntervalSince1970)|\($0.amount)" }.sorted() }
+    private func keys(_ charges: [SpendTransaction]) -> [String] { charges.map { "\($0.date.timeIntervalSince1970)|\($0.amount)" }.sorted() }
+
+    /// One merchant and one category, each with charges in most of the six months, the clock on New Year's Day.
+    func test_theChargesARouteListsIncludeEveryRowTheAnswerCountedAndSumToItForWholeMonths() throws {
+        insert(5, 8, 2, merchant: "Seed")
+        for (month, day, amount) in [(8, 2, 20), (9, 30, 15), (10, 4, 50), (12, 9, 35)] as [(Int, Int, Decimal)] {
+            insert(amount, month, day, merchant: "Amazon", category: "GENERAL_MERCHANDISE")
+        }
+        insert(12, 1, 1, year: 2027, merchant: "Amazon", category: "GENERAL_MERCHANDISE")
+        for (month, day) in [(8, 1), (9, 1), (10, 1), (11, 1), (12, 1)] { insert(700, month, day, merchant: "Landlord", category: "RENT") }
+        insert(700, 1, 1, year: 2027, merchant: "Landlord", category: "RENT")
+        insert(99, 11, 20, merchant: "Elsewhere")
+        try context.save()
+        let all = try context.fetch(FetchDescriptor<SpendTransaction>())
+        let data = try dataset(now: Support.date(2027, 1, 1))
+        let sixMonths = RawQuery.Period(.lastNMonths, nMonths: 6)
+
+        for narrowing in [RawQuery(intent: .total, merchantText: "Amazon"), RawQuery(intent: .total, categoryText: "rent")] {
+            for intent in [RawQuery.Intent.total, .breakdown, .transactions] {
+                var raw = narrowing
+                raw.intent = intent
+                raw.period = sixMonths
+                if intent == .breakdown { raw.groupBy = [.month] }
+                guard case .valid(let request) = QueryValidator.validate(raw, in: data) else { return XCTFail("rejected \(raw)") }
+                let result = SpendingQueryExecutor.execute(request, in: data)
+                let route = AnswerFollowUps.route(for: result, request: request, dataset: data)
+                let listed = try charges(of: route, in: all)
+
+                let counted = SpendingQueryExecutor.rows(matching: request.filters, data)
+                    .filter { $0.date >= request.period.start && $0.date < request.period.end }
+                XCTAssertFalse(counted.isEmpty, "\(raw)")
+                XCTAssertEqual(Set(keys(listed)).isSuperset(of: rowKeys(counted)), true, "\(intent) \(raw.merchantText ?? raw.categoryText ?? "")")
+                // Whole months: the list is exactly what was counted, so its figures can be checked against the card.
+                XCTAssertEqual(keys(listed), rowKeys(counted), "\(intent) \(raw.merchantText ?? raw.categoryText ?? "")")
+                switch result {
+                case .total(let total):
+                    XCTAssertEqual(listed.reduce(Decimal(0)) { $0 + $1.amount }, total.amount)
+                    XCTAssertEqual(listed.count, total.count)
+                case .monthlyTrend(let trend):
+                    XCTAssertEqual(listed.reduce(Decimal(0)) { $0 + $1.amount }, trend.months.reduce(Decimal(0)) { $0 + $1.amount })
+                    XCTAssertEqual(listed.count, trend.months.reduce(0) { $0 + $1.count })
+                default: break
+                }
+            }
+        }
+    }
+
+    func test_aPeriodThatStartsMidMonthStillHasEveryCountedRowInTheRoutesList() throws {
+        insert(5, 11, 2, merchant: "Seed")
+        insert(10, 12, 5, merchant: "Amazon"); insert(20, 12, 20, merchant: "Amazon"); insert(30, 1, 1, year: 2027, merchant: "Amazon")
+        try context.save()
+        let all = try context.fetch(FetchDescriptor<SpendTransaction>())
+        let data = try dataset(now: Support.date(2027, 1, 1))
+        guard case .valid(let request) = QueryValidator.validate(
+            RawQuery(intent: .total, period: .init(.lastNDays, nDays: 20), merchantText: "Amazon"), in: data
+        ), case .total(let total) = SpendingQueryExecutor.execute(request, in: data) else { return XCTFail("no total") }
+        let route = AnswerFollowUps.route(for: .total(total), request: request, dataset: data)
+        let listed = try charges(of: route, in: all)
+        XCTAssertEqual(total.count, 2, "the December 5 charge is outside the 20 days")
+        XCTAssertTrue(Set(keys(listed)).isSuperset(of: Set(keys(all.filter { $0.merchantName == "Amazon" && $0.amount > 10 }))))
+        XCTAssertEqual(listed.count, 3, "the whole of December and January, as the card's months")
     }
 }

@@ -73,6 +73,23 @@ final class AnswerRouteUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Concert Hall"].exists)
     }
 
+    /// A link with `from` lists every charge in the range under the merchant's title, with the range and its
+    /// count on the first row, and Back returns to Today. Three months back, because "Streaming Co" repeats
+    /// monthly from 27 days ago and its oldest charge can fall in either of the two months before that.
+    func testChargesLinkWithAFromListsEveryMonthOfTheRangeUnderTheMerchant() {
+        let app = launchedApp(scenario: "categorizedSpend")
+        assertOnToday(app)
+        app.open(URL(string: "reservoir://charges?month=\(month())&from=\(month(back: 3))&merchant=Streaming%20Co")!)
+        XCTAssertTrue(app.navigationBars["Streaming Co"].waitForExistence(timeout: 5))
+        let range = any(app, "categories.range")
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertTrue(range.label.contains("\(monthTitle(back: 3)) to \(monthTitle())"), range.label)
+        XCTAssertTrue(range.label.contains("3 charges, $45.00"), range.label)
+        XCTAssertEqual(app.cells.containing(.staticText, identifier: "Streaming Co").count, 3, "one charge from each of three months")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        assertOnToday(app)
+    }
+
     func testBudgetLinkTurnsTheHeroToItsMonthPage() {
         let app = launchedApp(scenario: "budgetSeeded", seedAccount: true)
         XCTAssertTrue(app.staticTexts["today.budgetHero.amount"].waitForExistence(timeout: 5))

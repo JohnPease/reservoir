@@ -7,13 +7,17 @@ import Foundation
 /// - `reservoir://today`, `reservoir://budget`
 /// - `reservoir://categories?month=2026-12`
 /// - `reservoir://charges?month=2026-12` with `&merchant=...`, or `&category=...` and/or
-///   `&detailed=...`, or `&uncategorized=1` (charges with no category, which is not the same as all)
+///   `&detailed=...`, or `&uncategorized=1` (charges with no category, which is not the same as all).
+///   `month` is the last month listed; `&from=2026-08` makes it a range starting there, written only
+///   for a range. A `from` after `month`, too far back or malformed ignores the link; one equal to
+///   `month` is the single month.
 enum AppRoute: Hashable, Sendable {
     case today
     /// Today, on the budget hero's month page.
     case budgetMonth
     case categories(month: MonthKey)
-    case charges(month: MonthKey, scope: ChargesScope)
+    /// `month` is the last month listed and `from` the first; nil `from` is `month` alone.
+    case charges(month: MonthKey, from: MonthKey? = nil, scope: ChargesScope)
 
     /// A calendar month, written "2026-12".
     struct MonthKey: Hashable, Comparable, Sendable {
@@ -83,9 +87,10 @@ enum AppRoute: Hashable, Sendable {
         case .categories(let month):
             components.host = "categories"
             items = [("month", month.text)]
-        case .charges(let month, let scope):
+        case .charges(let month, let from, let scope):
             components.host = "charges"
             items = [("month", month.text)]
+            if let from { items.append(("from", from.text)) }
             switch scope {
             case .all: break
             case .merchant(let name): items.append(("merchant", name))
@@ -117,8 +122,8 @@ enum AppRoute: Hashable, Sendable {
             else { return nil }
             query[name] = value
         }
-        func month() -> MonthKey? {
-            guard let text = query["month"], let key = MonthKey(text: text) else { return nil }
+        func month(_ name: String = "month") -> MonthKey? {
+            guard let text = query[name], let key = MonthKey(text: text) else { return nil }
             let current = MonthKey(containing: now, calendar: calendar)
             let earliest = calendar.date(byAdding: .month, value: -Self.maximumMonthsBack, to: now)
                 .map { MonthKey(containing: $0, calendar: calendar) }
@@ -141,17 +146,22 @@ enum AppRoute: Hashable, Sendable {
             guard let key = month(),
                   let merchant = text("merchant"), let category = text("category"), let detailed = text("detailed")
             else { return nil }
+            var from: MonthKey?
+            if query["from"] != nil {
+                guard let first = month("from"), first <= key else { return nil }
+                from = first == key ? nil : first
+            }
             let uncategorized = query["uncategorized"] == "1"
             if let merchant {
                 guard category == nil, detailed == nil, !uncategorized else { return nil }
-                self = .charges(month: key, scope: .merchant(merchant))
+                self = .charges(month: key, from: from, scope: .merchant(merchant))
             } else if uncategorized {
                 guard category == nil, detailed == nil else { return nil }
-                self = .charges(month: key, scope: .category(primary: nil, detailed: nil))
+                self = .charges(month: key, from: from, scope: .category(primary: nil, detailed: nil))
             } else if category != nil || detailed != nil {
-                self = .charges(month: key, scope: .category(primary: category, detailed: detailed))
+                self = .charges(month: key, from: from, scope: .category(primary: category, detailed: detailed))
             } else {
-                self = .charges(month: key, scope: .all)
+                self = .charges(month: key, from: from, scope: .all)
             }
         default:
             return nil

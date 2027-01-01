@@ -231,4 +231,111 @@ final class AnswerFollowUpTests: XCTestCase {
         XCTAssertEqual(try route(RawQuery(intent: .total, period: P(.lastWeek)), in: january), .categories(month: .init(year: 2026, month: 12)))
         XCTAssertEqual(try route(RawQuery(intent: .total, period: P(.thisWeek)), in: january), .categories(month: .init(year: 2027, month: 1)))
     }
+
+    // MARK: Routes that must not land on an empty month (reservoir-yfd)
+
+    /// New Year's Day: the current month has nothing in it yet.
+    private var newYear: SpendingDataset {
+        Support.dataset([
+            Support.row(8, 2, 5, "Seed"),
+            Support.row(10, 4, 50, "Amazon"), Support.row(11, 6, 300, "Amazon"), Support.row(12, 9, 20, "Amazon"),
+            Support.row(12, 20, 40, "Elsewhere"),
+        ], now: Support.date(2027, 1, 1))
+    }
+
+    func test_biggestUnderASixMonthCardOpensEveryMonthOfItsPeriod() throws {
+        let dataset = newYear
+        let trend = RawQuery(intent: .breakdown, period: P(.lastNMonths, nMonths: 6), groupBy: [.month], merchantText: "Amazon")
+        guard case .valid(let request) = QueryValidator.validate(trend, in: dataset) else { return XCTFail("rejected") }
+        let amazon = AppRoute.ChargesScope.merchant("Amazon")
+        let wholeRange = AppRoute.charges(month: .init(year: 2027, month: 1), from: .init(year: 2026, month: 8), scope: amazon)
+        XCTAssertEqual(try route(trend, in: dataset), wholeRange)
+        let biggest = try XCTUnwrap(AnswerFollowUps.request(for: .biggest, from: request, dataset: dataset))
+        let result = SpendingQueryExecutor.execute(biggest, in: dataset)
+        XCTAssertEqual(
+            AnswerFollowUps.route(for: result, request: biggest, dataset: dataset), wholeRange,
+            "Biggest keeps the six months, so its Open shows them all, not the empty January"
+        )
+    }
+
+    func test_anAnswerOverSeveralMonthsOpensAllItsChargesOrTheLatestMonthWithMatchingOnes() throws {
+        let dataset = newYear
+        let december = AppRoute.MonthKey(year: 2026, month: 12)
+        let sixMonths = P(.lastNMonths, nMonths: 6)
+        XCTAssertEqual(
+            try route(RawQuery(intent: .total, period: sixMonths, merchantText: "Amazon"), in: dataset),
+            .charges(month: .init(year: 2027, month: 1), from: .init(year: 2026, month: 8), scope: .merchant("Amazon"))
+        )
+        XCTAssertEqual(try route(RawQuery(intent: .total, period: P(.lastNDays, nDays: 30)), in: dataset), .categories(month: december))
+        XCTAssertEqual(try route(RawQuery(intent: .breakdown, period: sixMonths, groupBy: [.month]), in: dataset), .categories(month: december))
+        XCTAssertEqual(try route(RawQuery(intent: .breakdown, period: sixMonths, groupBy: [.category]), in: dataset), .categories(month: december))
+    }
+
+    func test_aComparisonStillOpensTheMonthItIsAbout() throws {
+        let rows = newYear.rows + [Support.row(1, 1, 5, "Elsewhere", year: 2027)]
+        let dataset = Support.dataset(rows, now: Support.date(2027, 1, 1, hour: 18))
+        let compare = RawQuery(intent: .compare, period: P(.thisMonth), groupBy: [.category], merchantText: "Amazon")
+        guard case .valid(let request) = QueryValidator.validate(compare, in: dataset) else { return XCTFail("rejected") }
+        let result = QueryResult.comparison(PeriodComparison(total: 0, previousTotal: 20, comparesPartialMonth: true, movers: []))
+        XCTAssertEqual(
+            AnswerFollowUps.route(for: result, request: request, dataset: dataset), .categories(month: .init(year: 2027, month: 1))
+        )
+    }
+
+    /// The link must be one the app accepts: a charge dated ahead must not send it to a month to come.
+    func test_aChargeDatedAheadDoesNotOpenAFutureMonth() throws {
+        let dataset = Support.dataset(
+            [Support.row(11, 1, 5, "Seed"), Support.row(12, 5, 10, "Cafe"), Support.row(1, 2, 90, "Cafe", year: 2027)],
+            now: Support.date(2026, 12, 31)
+        )
+        let opened = try route(RawQuery(intent: .transactions, period: P(.thisWeek), merchantText: "Cafe"), in: dataset)
+        XCTAssertNotNil(AppRoute(url: opened.url, now: dataset.now, calendar: dataset.calendar))
+    }
+
+    func test_aPeriodThatStartsInAnEarlierMonthOpensFromThatMonthAndOneMonthHasNoFrom() throws {
+        let november = AppRoute.MonthKey(year: 2026, month: 11)
+        let december = AppRoute.MonthKey(year: 2026, month: 12)
+        XCTAssertEqual(
+            try route(RawQuery(intent: .total, period: P(.lastNDays, nDays: 30), merchantText: "Market")),
+            .charges(month: december, from: november, scope: .merchant("Market"))
+        )
+        XCTAssertEqual(
+            try route(RawQuery(intent: .transactions, period: P(.lastNMonths, nMonths: 3), categoryText: "rent")),
+            .charges(month: december, from: .init(year: 2026, month: 10), scope: .category(primary: "RENT", detailed: nil))
+        )
+        XCTAssertEqual(
+            try route(RawQuery(intent: .transactions, period: P(.lastNMonths, nMonths: 2))),
+            .charges(month: december, from: november, scope: .all)
+        )
+        XCTAssertEqual(
+            try route(RawQuery(intent: .total, period: P(.monthsAgo, monthsAgo: 1), merchantText: "Market")),
+            .charges(month: november, scope: .merchant("Market"))
+        )
+    }
+
+    func test_aPeriodCrossingAYearEndOpensFromTheEarlierYear() throws {
+        let january = Support.dataset(
+            [Support.row(12, 22, 10, "Cafe"), Support.row(1, 1, 5, "Cafe", year: 2027)], now: Support.date(2027, 1, 2)
+        )
+        XCTAssertEqual(
+            try route(RawQuery(intent: .total, period: P(.lastNDays, nDays: 30), merchantText: "Cafe"), in: january),
+            .charges(month: .init(year: 2027, month: 1), from: .init(year: 2026, month: 12), scope: .merchant("Cafe"))
+        )
+    }
+
+    func test_theCategoriesMonthIsTheLatestOneWithRowsMatchingTheFilters() throws {
+        let dataset = Support.dataset(
+            [
+                Support.row(9, 3, 20, "Seed"), Support.row(10, 4, 30, "Cafe", category: "FOOD_AND_DRINK"),
+                Support.row(11, 6, 70, "Shop", category: "GENERAL_MERCHANDISE"), Support.row(12, 6, 90, "Shop", category: "GENERAL_MERCHANDISE"),
+            ]
+        )
+        // A breakdown opens the categories screen, for the latest month with food in it: it stops in October.
+        let food = RawQuery(intent: .breakdown, period: P(.lastNMonths, nMonths: 4), groupBy: [.merchant], categoryText: "food")
+        guard case .valid(let request) = QueryValidator.validate(food, in: dataset) else { return XCTFail("rejected") }
+        let result = SpendingQueryExecutor.execute(request, in: dataset)
+        XCTAssertEqual(
+            AnswerFollowUps.route(for: result, request: request, dataset: dataset), .categories(month: .init(year: 2026, month: 10))
+        )
+    }
 }

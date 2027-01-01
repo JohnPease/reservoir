@@ -67,6 +67,99 @@ final class TransactionsScreenCalculatorTests: XCTestCase {
         XCTAssertTrue(sections.isEmpty)
     }
 
+    // MARK: - groupedByMonth (reservoir-yfd)
+
+    private func charge(_ amount: Decimal, _ year: Int, _ month: Int, _ day: Int) -> SpendTransaction {
+        SpendTransaction(
+            amount: amount, date: calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!,
+            merchantName: "A", type: .variable, entryMethod: .manual
+        )
+    }
+
+    private func monthStart(_ year: Int, _ month: Int) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: 1))!
+    }
+
+    func testGroupedByMonthKeepsTheIncomingOrderNewestMonthFirstWithCountsAndTotals() {
+        let a = charge(10, 2026, 12, 20), b = charge(5.5, 2026, 12, 2), c = charge(100, 2026, 10, 30), d = charge(1, 2026, 10, 1)
+        let sections = TransactionsScreenCalculator.groupedByMonth([a, b, c, d], calendar: calendar)
+        XCTAssertEqual(sections.map(\.month), [monthStart(2026, 12), monthStart(2026, 10)], "November has nothing, so no section")
+        XCTAssertEqual(sections.map(\.transactions), [[a, b], [c, d]])
+        XCTAssertEqual(sections.map(\.count), [2, 2])
+        XCTAssertEqual(sections.map(\.total), [15.5, 101])
+    }
+
+    func testGroupedByMonthAcrossAYearEnd() {
+        let jan = charge(3, 2027, 1, 1), dec = charge(4, 2026, 12, 31), earlier = charge(5, 2026, 1, 31)
+        let sections = TransactionsScreenCalculator.groupedByMonth([jan, dec, earlier], calendar: calendar)
+        XCTAssertEqual(sections.map(\.month), [monthStart(2027, 1), monthStart(2026, 12), monthStart(2026, 1)])
+        XCTAssertEqual(sections.map(\.count), [1, 1, 1])
+    }
+
+    func testGroupedByMonthPutsTheLastAndFirstInstantsInTheirOwnMonths() {
+        let lastInstant = SpendTransaction(
+            amount: 1, date: calendar.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 23, minute: 59, second: 59))!,
+            merchantName: "A", type: .variable, entryMethod: .manual
+        )
+        let firstInstant = SpendTransaction(amount: 2, date: monthStart(2026, 12), merchantName: "A", type: .variable, entryMethod: .manual)
+        let sections = TransactionsScreenCalculator.groupedByMonth([firstInstant, lastInstant], calendar: calendar)
+        XCTAssertEqual(sections.map(\.month), [monthStart(2026, 12), monthStart(2026, 11)])
+    }
+
+    func testGroupedByMonthOfNothingIsNothing() {
+        XCTAssertTrue(TransactionsScreenCalculator.groupedByMonth([], calendar: calendar).isEmpty)
+    }
+
+    // MARK: - The range a charges screen covers (reservoir-yfd)
+
+    func testTheIntervalOfOneMonthIsThatMonth() {
+        let interval = TransactionsScreenCalculator.interval(from: nil, through: monthStart(2026, 12), calendar: calendar)
+        XCTAssertEqual(interval, DateInterval(start: monthStart(2026, 12), end: monthStart(2027, 1)))
+    }
+
+    func testTheIntervalOfARangeRunsFromTheFirstMonthsStartToTheLastMonthsEnd() {
+        let interval = TransactionsScreenCalculator.interval(from: monthStart(2026, 8), through: monthStart(2027, 1), calendar: calendar)
+        XCTAssertEqual(interval, DateInterval(start: monthStart(2026, 8), end: monthStart(2027, 2)))
+    }
+
+    func testAFirstMonthAfterTheLastIsTreatedAsTheLastMonthAlone() {
+        let interval = TransactionsScreenCalculator.interval(from: monthStart(2027, 3), through: monthStart(2027, 1), calendar: calendar)
+        XCTAssertEqual(interval, DateInterval(start: monthStart(2027, 1), end: monthStart(2027, 2)))
+    }
+
+    func testThePeriodTitleNamesOneMonthOrTheRange() {
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(
+            TransactionsScreenCalculator.periodTitle(from: nil, through: monthStart(2027, 1), calendar: calendar, locale: locale),
+            "January 2027"
+        )
+        XCTAssertEqual(
+            TransactionsScreenCalculator.periodTitle(from: monthStart(2026, 8), through: monthStart(2027, 1), calendar: calendar, locale: locale),
+            "August 2026 to January 2027"
+        )
+        XCTAssertEqual(
+            TransactionsScreenCalculator.periodTitle(from: monthStart(2027, 1), through: monthStart(2027, 1), calendar: calendar, locale: locale),
+            "January 2027"
+        )
+    }
+
+    func testTheEmptyTextNamesThePeriod() {
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(
+            TransactionsScreenCalculator.emptyText(from: nil, through: monthStart(2027, 1), calendar: calendar, locale: locale),
+            "No charges in January 2027"
+        )
+        XCTAssertEqual(
+            TransactionsScreenCalculator.emptyText(from: monthStart(2026, 8), through: monthStart(2027, 1), calendar: calendar, locale: locale),
+            "No charges from August 2026 to January 2027"
+        )
+    }
+
+    func testTheSummaryCountsAndTotals() {
+        XCTAssertEqual(TransactionsScreenCalculator.summary(count: 12, total: 345.67), "12 charges, $345.67")
+        XCTAssertEqual(TransactionsScreenCalculator.summary(count: 1, total: 5), "1 charge, $5.00")
+    }
+
     // MARK: - sectionTitle
 
     func testSectionTitleForTodayIsToday() {

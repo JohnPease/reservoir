@@ -512,13 +512,16 @@ final class MonthlyTrendTests: XCTestCase {
         XCTAssertEqual(followUps, [.byCategory])
     }
 
-    func test_openGoesToTheLatestMonthWithChargesForOneMerchantElseTheCategories() throws {
+    func test_openShowsEveryMonthOfTheTrendForOneMerchantElseTheLatestMonthWithCharges() throws {
         let data = Support.dataset([
             Support.row(6, 10, 5, "Corner Shop"), Support.row(9, 3, 100, "Amazon"), Support.row(10, 4, 50, "Amazon"),
             Support.row(11, 6, 70, "Elsewhere"), Support.row(12, 6, 90, "Elsewhere"),
         ])
         let merchant = try answer(in: data).context?.route
-        XCTAssertEqual(merchant, .charges(month: .init(year: 2026, month: 10), scope: .merchant("Amazon")))
+        XCTAssertEqual(
+            merchant, .charges(month: .init(year: 2026, month: 12), from: .init(year: 2026, month: 7), scope: .merchant("Amazon")),
+            "July to December, so the December with no Amazon charge is not where it lands"
+        )
         let all = try answer(RawQuery(intent: .breakdown, period: P(.lastNMonths, nMonths: 6), groupBy: [.month]), in: data).context?.route
         XCTAssertEqual(all, .categories(month: .init(year: 2026, month: 12)))
         let total = try answer(RawQuery(intent: .total, period: P(.lastNMonths, nMonths: 3)), in: data).context?.route

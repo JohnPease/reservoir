@@ -139,6 +139,98 @@ enum TransactionsScreenCalculator {
         return order.map { day in DaySection(day: day, transactions: buckets[day] ?? []) }
     }
 
+    /// One calendar month's worth of charges for the range list: `month` is the first day of the
+    /// month, used as the section identity and for its title.
+    struct MonthSection: Identifiable, Equatable {
+        let month: Date
+        let transactions: [SpendTransaction]
+        let total: Decimal
+        var count: Int { transactions.count }
+        var id: Date { month }
+
+        static func == (lhs: MonthSection, rhs: MonthSection) -> Bool {
+            lhs.month == rhs.month && lhs.transactions.map(\.persistentModelID) == rhs.transactions.map(\.persistentModelID)
+        }
+    }
+
+    /// Groups `transactions` into month sections, only for months that have charges, in the incoming
+    /// order (already newest first, as `charges` returns them).
+    static func groupedByMonth(_ transactions: [SpendTransaction], calendar: Calendar = .current) -> [MonthSection] {
+        var order: [Date] = []
+        var buckets: [Date: [SpendTransaction]] = [:]
+        for transaction in transactions {
+            let month = calendar.dateInterval(of: .month, for: transaction.date)?.start ?? calendar.startOfDay(for: transaction.date)
+            if buckets[month] == nil {
+                buckets[month] = []
+                order.append(month)
+            }
+            buckets[month]?.append(transaction)
+        }
+        return order.map { month in
+            let group = buckets[month] ?? []
+            return MonthSection(month: month, transactions: group, total: group.reduce(Decimal(0)) { $0 + $1.amount })
+        }
+    }
+
+    /// From the start of `firstMonth` (or of `month` when there is none, or it is not earlier) to the
+    /// end of `month`. Both are the first day of a month.
+    static func interval(from firstMonth: Date?, through month: Date, calendar: Calendar = .current) -> DateInterval {
+        let last = calendar.dateInterval(of: .month, for: month) ?? DateInterval(start: month, duration: 0)
+        guard let firstMonth, firstMonth < month, let first = calendar.dateInterval(of: .month, for: firstMonth) else { return last }
+        return DateInterval(start: first.start, end: last.end)
+    }
+
+    /// "January 2027", or "August 2026 to January 2027" for a range.
+    static func periodTitle(from firstMonth: Date?, through month: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        func name(_ date: Date) -> String {
+            date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide).year())
+        }
+        guard let firstMonth, firstMonth < month else { return name(month) }
+        return "\(name(firstMonth)) to \(name(month))"
+    }
+
+    /// What an empty list says, naming the period: "No charges in January 2027" or "No charges from
+    /// August 2026 to January 2027".
+    static func emptyText(from firstMonth: Date?, through month: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let title = periodTitle(from: firstMonth, through: month, calendar: calendar, locale: locale)
+        return firstMonth.map { $0 < month } == true ? "No charges from \(title)" : "No charges in \(title)"
+    }
+
+    /// "12 charges, $345.67".
+    static func summary(count: Int, total: Decimal) -> String {
+        "\(count) \(count == 1 ? "charge" : "charges"), \(total.formatted(.currency(code: "USD")))"
+    }
+
+    /// `charges`' arguments for what a route's list is narrowed to.
+    struct Selection {
+        var category: String?
+        var detailed: String?? = nil
+        var merchant: String?
+        var allCategories = false
+    }
+
+    static func selection(for scope: AppRoute.ChargesScope) -> Selection {
+        switch scope {
+        case .all:
+            Selection(category: nil, allCategories: true)
+        case .merchant(let name):
+            Selection(category: nil, merchant: name, allCategories: true)
+        case .category(let primary, let detailed):
+            // A detailed label identifies its charges whatever the primary category says.
+            detailed.map { Selection(category: primary, detailed: .some($0), allCategories: true) }
+                ?? Selection(category: primary)
+        }
+    }
+
+    /// The charges a route's list shows: those in `interval` that fit `scope`.
+    static func charges(_ transactions: [SpendTransaction], scope: AppRoute.ChargesScope, in interval: DateInterval) -> [SpendTransaction] {
+        let selection = selection(for: scope)
+        return charges(
+            transactions, category: selection.category, detailed: selection.detailed, merchant: selection.merchant,
+            allCategories: selection.allCategories, in: interval
+        )
+    }
+
     /// "Today" / "Yesterday" / a full date, for a day section's header — `day` must
     /// already be a calendar start-of-day (as produced by `groupedByDay`).
     static func sectionTitle(for day: Date, referenceDate: Date, calendar: Calendar = .current) -> String {

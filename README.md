@@ -1420,8 +1420,9 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
   `CategorySpendCalculator.month` (months before the data starts are left out, and the month it starts in counts as
   part of a month), `AnswerTemplates` says the first and last whole months, the month in progress, the highest
   month and the total, and `TrendCardBody` draws one bar per month with the lighter bars captioned. Follow-ups
-  are "By category" and "Biggest" over the whole range; "Open" goes to the latest month with a charge for a named
-  merchant or category.
+  are "By category" and "Biggest" over the whole range; "Open" for a named merchant or category lists every charge
+  in the range (first row: the range and its count and total, then a section per month), so it can be checked
+  against the card.
 - **Answer or refuse.** The model fills a small form; Swift checks it against the words of the question and refuses
   what it cannot answer. Nothing is added to the form or the prompt: everything below is read from the question in
   Swift (`QuestionPeriod`, `QuestionAmounts`, `QuestionNames`, `QuestionTokens`, all taking the dataset's clock, never
@@ -1499,12 +1500,17 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
     ignores cancellation, the store read is inside it, and only the harness counts tokens.
 - **Opening a screen.** `AppRoute` is the set of screens an answer can open on Today's stack, carried as
   `reservoir://today`, `budget`, `categories?month=2026-12` and `charges?month=2026-12` with `&merchant=`,
-  `&category=`/`&detailed=` or `&uncategorized=1`. Any app can open these URLs, so parsing rejects malformed
+  `&category=`/`&detailed=` or `&uncategorized=1`; `charges` also takes `&from=2026-08`, the first month of a range
+  whose last month is `month` (reservoir-yfd). Any app can open these URLs, so parsing rejects malformed
   links, months in the future or more than ten years back, and over-long text. `RootTabView` selects Today and
   hands the route to `TodayView`, which replaces its navigation path with it (once, also on a cold launch); the
   plain `reservoir://today` link (the widget's) still only selects the tab. "Open" on a purchase list or a
-  one-merchant total shows `CategoryChargesView` in its all-categories mode, which lists exactly the
-  transactions the Total answer adds up.
+  one-merchant total shows `CategoryChargesView` in its all-categories mode, which lists the
+  transactions the Total answer adds up. The list covers every calendar month the answer's period touches, from the month
+  of its first day to the month of its last (never past now), so a six-month trend opens all six, not the empty current
+  month; the categories screen, which shows one month, opens the latest month in the period with a matching charge
+  (a comparison opens the month it is about). `AnswerFollowUps.route` decides this and
+  `TransactionsScreenCalculator` (`interval`, `groupedByMonth`, `selection`) does the listing, both pure and unit tested.
 - **On-device only, with one Siri exception.** Reservoir works out every answer on the phone: every
   `LanguageModelSession` uses `SystemLanguageModel.default`, the app makes no network calls, and
   `PrivateCloudComputeLanguageModel` is forbidden everywhere. The model only fills the form; it never computes a

@@ -145,29 +145,44 @@ enum AnswerFollowUps {
     // MARK: - Route
 
     /// Where "Open in Reservoir" goes: the charges list when the question named one merchant or one
-    /// category (and always for a purchase list), the categories for the month otherwise, the budget
+    /// category (and always for a purchase list), the categories for a month otherwise, the budget
     /// page for a budget, Today when there is nothing to show.
+    ///
+    /// A charges list covers every calendar month the period touches, from the month of its first day to
+    /// the month of its last (never past now), so it holds every charge the answer counted. The
+    /// categories screen shows one month: for a total, a trend or a breakdown, the latest month in the
+    /// period that has a charge matching the question; a comparison opens the month it is about.
     static func route(for result: QueryResult, request: QueryRequest, dataset: SpendingDataset) -> AppRoute {
         let calendar = dataset.calendar
         // A period still running (a year, "since") has no months to come to open.
         let lastDay = min(calendar.date(byAdding: .day, value: -1, to: request.period.end) ?? request.period.start, dataset.now)
         let month = AppRoute.MonthKey(containing: max(lastDay, request.period.start), calendar: calendar)
+        let firstMonth = AppRoute.MonthKey(containing: request.period.start, calendar: calendar)
+        let from = firstMonth < month ? firstMonth : nil
         let scope = chargesScope(request.filters)
         switch result {
-        case .monthlyTrend(let trend):
-            guard let scope, let latest = trend.months.last(where: { $0.count > 0 }) else { return .categories(month: month) }
-            return .charges(month: .init(containing: latest.start, calendar: calendar), scope: scope)
-        case .total:
-            return scope.map { .charges(month: month, scope: $0) } ?? .categories(month: month)
-        case .breakdown, .comparison:
+        case .monthlyTrend, .total:
+            if let scope { return .charges(month: month, from: from, scope: scope) }
+            return .categories(month: latestMonthWithCharges(request: request, dataset: dataset) ?? month)
+        case .breakdown:
+            return .categories(month: latestMonthWithCharges(request: request, dataset: dataset) ?? month)
+        case .comparison:
             return .categories(month: month)
         case .transactions:
-            return .charges(month: month, scope: scope ?? .all)
+            return .charges(month: month, from: from, scope: scope ?? .all)
         case .budget(let facts):
             return facts.isActive ? .budgetMonth : .today
         case .empty, .notYetSupported:
             return .today
         }
+    }
+
+    /// The latest month, not after now, in the request's period with a charge matching its filters.
+    private static func latestMonthWithCharges(request: QueryRequest, dataset: SpendingDataset) -> AppRoute.MonthKey? {
+        SpendingQueryExecutor.rows(matching: request.filters, dataset)
+            .filter { $0.date >= request.period.start && $0.date < request.period.end && $0.date <= dataset.now }
+            .map(\.date).max()
+            .map { AppRoute.MonthKey(containing: $0, calendar: dataset.calendar) }
     }
 
     /// One merchant, or one category, and nothing else named; nil otherwise.
