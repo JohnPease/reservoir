@@ -99,6 +99,11 @@ final class AskReservoirIntentTests: XCTestCase {
     }
 
     func test_theShortcutsProviderOffersAskReservoir() {
+        #if DEBUG
+        // Ask Reservoir plus the four debug-only CarPlay card tests (reservoir-9li.11).
+        XCTAssertEqual(ReservoirShortcuts.appShortcuts.count, 5)
+        #else
         XCTAssertEqual(ReservoirShortcuts.appShortcuts.count, 1)
+        #endif
     }
 }
