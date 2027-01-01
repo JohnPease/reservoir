@@ -214,18 +214,16 @@ enum QueryValidator {
 
     /// A note when a name was found only because the asked text contains it ("Uber Eats" asked, the merchant "Uber"
     /// found; "Ace Hardware" asked, the category Hardware): the answer is for what was found, and says so. Not when what
-    /// was found says every word that was asked, or the rest only describes the kind of thing ("coffee shops"), and
-    /// not for a list ("gas and groceries") whose parts each matched on their own.
-    private static func broadening(
-        of asked: String, spoken: String? = nil, names: [String], kind: NameMatcher.Kind, isList: Bool = false
-    ) -> Clamp? {
-        guard kind == .contains, !isList else { return nil }
+    /// was found says every word that was asked, give or take a plural, or the rest only describes the kind of thing
+    /// ("coffee shops").
+    private static func broadening(of asked: String, spoken: String? = nil, names: [String], kind: NameMatcher.Kind) -> Clamp? {
+        guard kind == .contains else { return nil }
         let used = names.filter { NameMatcher.isBroader(asked, than: $0) }
         guard !used.isEmpty else { return nil }
         let said = NameMatcher.normalized(used.joined(separator: " ")).split(separator: " ").map(String.init)
         let wanted = NameMatcher.normalized(asked).split(separator: " ").map(String.init).filter { !["and", "or"].contains($0) }
         let covered = wanted.allSatisfy { word in
-            kindOfThingWords.contains(word) || said.contains { word.hasPrefix($0) || $0.hasPrefix(word) }
+            kindOfThingWords.contains(word) || said.contains { [$0, $0 + "s", $0 + "es"].contains(word) }
         }
         return covered ? nil : .nameBroadened(asked: spoken ?? asked, used: AnswerTemplates.namedList(used))
     }
@@ -234,8 +232,11 @@ enum QueryValidator {
         broadening(of: asked, names: found.matches.map(\.name), kind: found.kind)
     }
 
+    /// Each part of a list ("gas and groceries") matched on its own, so each is compared on its own.
     private static func broadening(of asked: String, by found: NameMatcher.Matches<ResolvedFilters.CategoryMatch>) -> Clamp? {
-        broadening(of: asked, names: found.matches.map(\.value.name), kind: found.kind, isList: categoryParts(asked).count > 1)
+        let names = found.matches.map(\.value.name), parts = categoryParts(asked)
+        guard parts.count > 1 else { return broadening(of: asked, names: names, kind: found.kind) }
+        return parts.lazy.compactMap { broadening(of: $0, names: names, kind: .contains) }.first
     }
 
     /// The accounts are matched on the text without "my", "card" and the like, so that is what is compared.
@@ -335,10 +336,6 @@ enum QueryValidator {
         }
     }
 
-    /// The categories a spoken name means. Unless the whole text is a category's exact name, "food,
-    /// drink" or "gas and groceries" is split into parts that must each match, and the filter is
-    /// their union; if a part matches nothing there is no match (a whole-text "contains"
-    /// match would otherwise swallow all but one of the parts).
     /// "gas and groceries", "food, drink" and "gas & groceries" as their parts.
     private static func categoryParts(_ text: String) -> [String] {
         text.replacingOccurrences(of: "&", with: ",").replacingOccurrences(of: "/", with: ",")
@@ -346,6 +343,10 @@ enum QueryValidator {
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// The categories a spoken name means. Unless the whole text is a category's exact name, "food,
+    /// drink" or "gas and groceries" is split into parts that must each match, and the filter is
+    /// their union; if a part matches nothing there is no match (a whole-text "contains"
+    /// match would otherwise swallow all but one of the parts).
     private static func matchCategories(
         _ text: String, in candidates: [(name: String, value: ResolvedFilters.CategoryMatch)]
     ) -> NameMatcher.Matches<ResolvedFilters.CategoryMatch>? {

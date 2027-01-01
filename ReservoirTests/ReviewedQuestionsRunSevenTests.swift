@@ -184,6 +184,26 @@ final class ReviewedQuestionsRunSevenTests: XCTestCase {
         XCTAssertFalse(plain.clamps.contains { if case .nameBroadened = $0 { true } else { false } })
     }
 
+    func test_aNameWrittenAsOneWordWithTheFoundNameInItSaysItWasNotFound() {
+        let month = Period(kind: "thisMonth")
+        XCTAssertEqual(
+            spoken(Spec(intent: "total", period: month, merchantText: "HardwareWorld"), "How much did I spend at HardwareWorld this month?", in: hardware),
+            "You spent $40 in total on Hardware so far this month. I didn't find HardwareWorld, so this is for Hardware."
+        )
+        XCTAssertEqual(
+            spoken(Spec(intent: "total", period: month, merchantText: "UberEats"), "How much did I spend at UberEats this month?", in: ReviewedData.dataset()),
+            "You spent $18 in total at Uber so far this month. I didn't find UberEats, so this is for Uber."
+        )
+        let plural = spoken(Spec(intent: "total", period: month, categoryText: "restaurants"), "How much did I spend on restaurants this month?", in: hardware)
+        XCTAssertFalse(plural.contains("I didn't find"), plural)
+    }
+
+    func test_aListSaysWhichOfItsPartsWasNotFound() {
+        let raw = RawQuery(intent: .total, categoryText: "Ace Hardware and groceries")
+        guard case .valid(let request) = QueryValidator.validate(raw, in: hardware) else { return XCTFail("refused") }
+        XCTAssertTrue(request.clamps.contains(.nameBroadened(asked: "Ace Hardware", used: "Hardware")), "\(request.clamps)")
+    }
+
     func test_aMerchantStillSaysItToo() {
         XCTAssertEqual(
             spoken(Spec(intent: "total", period: Period(kind: "thisMonth"), merchantText: "Uber Eats"), "How much did I spend at Uber Eats this month?", in: ReviewedData.dataset()),

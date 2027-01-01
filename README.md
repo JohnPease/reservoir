@@ -1486,7 +1486,7 @@ says so. It never drops it and answers something else.** See "Answer or refuse" 
     unknown store is refused by name instead of answered as all spending. A merchant found only because the asked name
     contains it says so ("I didn't find Uber Eats, so this is for Uber."); so does a category or account found only inside
     the asked name ("Ace Hardware" answered for the Hardware category), except when the rest of the words only describe the
-    kind of thing ("coffee shops", "my Chase card": `QueryValidator.kindOfThingWords`) or a list's parts each matched. A
+    kind of thing ("coffee shops", "my Chase card": `QueryValidator.kindOfThingWords`); each part of a list is checked on its own. A
     period that starts before the 24-month window is cut to it and says where it counts from ("This counts from February
     2025, as far back as I can look.", `Clamp.startedAtWindow`), unless the data starts later, which is said instead. Every name the question states is used: "groceries at
     Whole Foods", "Starbucks and Uber" and "at Starbucks with my Chase" add each name (`RawQuery.otherNames`, looked up by the
